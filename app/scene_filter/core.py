@@ -37,7 +37,7 @@ EXPLICIT_PICTURE = "EXPLICIT_PICTURE"
 LABEL_TEXT = {**ALL_CLASSES, EXPLICIT_PICTURE: "Explicit picture (second opinion)"}
 
 # Second opinion (CLIP + LAION's scorer). Starting values; tuned on the owner's labeled scans.
-CLIP_FPS = 0.5               # whole-movie check: one frame every 2 seconds (owner to decide: 1 a second measured 1.7x vs 1.3x)
+CLIP_FPS = 1.0               # whole-movie check: one frame a second (owner's choice; measured ~1.7x v9 with nothing flagged)
 CLIP_FIND = 0.6              # whole-movie check: this explicit or more makes a moment suspicious
 CLIP_FIND_ANIMATED = 0.85    # ...for animated movies, which can look "explicit" to CLIP
 CLIP_CONFIRM = 0.7           # close look: this explicit or more counts a frame on CLIP's word alone
@@ -289,7 +289,7 @@ def detect_hits(
 ) -> list[Hit]:
     """Run the detector over sampled frames and return the frames that matched.
     The movie is split into equal parts that are decoded and checked side by side. With judge_path, the second
-    opinion also looks at CLIP_FPS frames a second (every 2 s by default) and flags any it finds explicit enough, so moments NudeNet missed
+    opinion also looks at CLIP_FPS frames a second (one a second by default) and flags any it finds explicit enough, so moments NudeNet missed
     get a close look too."""
     classes = set(classes or DEFAULT_CLASSES)
     duration = probe(path)["duration"]

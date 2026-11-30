@@ -159,4 +159,4 @@ def test_quick_pass_scores_are_kept_for_the_log(monkeypatch):
     monkeypatch.setattr(core, "get_detector", lambda: _FakeDetector())
     monkeypatch.setattr(core, "make_judge", lambda path, threads=0: _FakeJudge({0.0: 0.3, 2.0: 0.4}))
     core.detect_hits("m.mp4", 2.0, 0.3, CLASSES, workers=1, judge_path=Path("c"), clip_log=log)
-    assert sorted(log) == [(0.0, 0.3), (2.0, 0.4)]
+    assert sorted(log) == [(0.0, 0.3), (1.0, 0.0), (2.0, 0.4), (3.0, 0.0)]   # one a second
