@@ -24,10 +24,23 @@ async function run(browser, url, video, scheme, width) {
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(url);
   await page.getByRole('button', { name: 'Scan movie' }).waitFor();
+  // Switching off an explicit category shows a warning naming it; switching it back on clears it.
+  await page.getByText('Detection settings').click();
+  const lookFor = page.getByRole('checkbox', { name: 'Exposed buttocks', exact: true });
+  await lookFor.click();
+  await page.locator('.sf-warning').filter({ hasText: 'Exposed buttocks' }).waitFor({ timeout: 5000 });
+  await lookFor.click();
+  await page.locator('.sf-warning').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+  if (await page.locator('.sf-warning').isVisible()) throw new Error('warning stayed after re-ticking');
+  await page.getByText('Detection settings').click();
   await page.getByPlaceholder(/Users\/you/).fill(video);
   await page.getByRole('button', { name: 'Scan movie' }).click();
   await page.locator('.sf-count').filter({ hasText: '2' }).waitFor({ timeout: 60000 });
   if (!(await page.getByText('Double-checked with the accurate detector').isVisible())) throw new Error('badge missing');
+  if (!(await page.getByText('Checked by two AIs').isVisible())) throw new Error('second-opinion badge missing');
+  if ((await page.locator('.sf-list .sf-unsure').count()) !== 1) throw new Error('expected exactly one Less sure scene');
+  const ticked = await page.locator('.sf-list input[type="checkbox"]').evaluateAll(els => els.map(e => e.checked));
+  if (ticked.join() !== 'true,true') throw new Error(`less-sure scene should start ticked, got ${ticked}`);
   // Look closer opens a lighter (still blurred) view under that scene only; Blur again closes it.
   const light = page.locator('img[src*="_light.jpg"]');
   if (await light.first().isVisible()) throw new Error('light view open before Look closer');
@@ -38,7 +51,7 @@ async function run(browser, url, video, scheme, width) {
   await light.first().waitFor({ state: 'hidden', timeout: 5000 });
   if (await page.getByText('Show unblurred preview images').count()) throw new Error('old unblurred setting still there');
   if (await page.getByText('Previews', { exact: true }).count()) throw new Error('old previews strip still there');
-  await page.getByText(/Exposed buttocks/).click();          // untick the second scene
+  await page.locator('.sf-list').getByText(/Exposed buttocks/).click();   // untick the second scene
   await page.getByText('Black screen', { exact: true }).click();
   await page.getByRole('button', { name: 'Save filtered movie' }).click();
   await page.getByText(/Done\. 1 scene\(s\) filtered/).waitFor({ timeout: 60000 });

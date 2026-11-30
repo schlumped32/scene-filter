@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from scene_filter.core import Scene, fmt_ts
+from scene_filter.core import EXPLICIT_CLASSES, Scene, fmt_ts
 
 
 def file_url(path: str) -> str:
@@ -24,9 +24,18 @@ def _badge(suspicious: int, accurate: bool, double_check: bool) -> str:
             "couldn't be downloaded. Check your internet and scan again.</span>")
 
 
+def _second_opinion_badge(double_check: bool, second_opinion: bool) -> str:
+    if not double_check:
+        return ""
+    if second_opinion:
+        return '<span class="sf-badge">&#10003; Checked by two AIs</span>'
+    return ('<span class="sf-badge sf-badge-quick">Second opinion unavailable (no internet?), so one AI '
+            "checked this. Scan again when you're online.</span>")
+
+
 def summary_html(n_scenes: int, total_s: float, duration_s: float, seconds: float, suspicious: int,
-                 accurate: bool, double_check: bool, animated: bool) -> str:
-    badge = _badge(suspicious, accurate, double_check)
+                 accurate: bool, double_check: bool, animated: bool, second_opinion: bool = False) -> str:
+    badge = _badge(suspicious, accurate, double_check) + _second_opinion_badge(double_check, second_opinion)
     scanned = f"Scanned in {seconds:.0f}s."
     if n_scenes == 0:
         hint = "If you expected some, raise the sensitivity and scan again"
@@ -42,8 +51,17 @@ def summary_html(n_scenes: int, total_s: float, duration_s: float, seconds: floa
 def scene_rows(scenes: list[Scene]) -> list[dict]:
     """What each row of the scene list shows: its time range, a tag naming what was detected, and confidence."""
     return [{"index": s.index, "time": f"{fmt_ts(s.start)} – {fmt_ts(s.end, round_up=True)}",
-             "tag": s.label_text(), "confidence": round(s.peak_score * 100),
+             "tag": s.label_text(), "confidence": round(s.peak_score * 100), "certainty": s.certainty,
              **_previews(s)} for s in scenes]
+
+
+def category_warning(classes: list[str]) -> str:
+    """A warning when any explicit category is switched off, naming them; empty when all are on."""
+    missing = [label for key, label in EXPLICIT_CLASSES.items() if key not in (classes or [])]
+    if not missing:
+        return ""
+    return ('<div class="sf-warning">Not looking for: <b>' + ", ".join(missing) + "</b>. Scenes with only these "
+            "won't be flagged. Tick them under Detection settings to include them.</div>")
 
 
 def _previews(s: Scene) -> dict:

@@ -41,14 +41,14 @@ def main(argv=None) -> int:
             last[0] = frac
             print(f"\r{frac:5.0%}  {msg}    ", end="", flush=True)
 
-    report = core.scan(a.movie, out, double_check=not a.quick, sample_fps=a.fps, threshold=core.threshold_for(a.sensitivity, a.animated),
+    report = core.scan(a.movie, out, double_check=not a.quick, animated=a.animated, sample_fps=a.fps, threshold=core.threshold_for(a.sensitivity, a.animated),
                                  classes=a.include, padding=a.padding, merge_gap=a.merge_gap,
                                  min_hits=max(a.min_hits, core.ANIMATED_MIN_HITS) if a.animated else a.min_hits,
                                  strong_single=core.ANIMATED_STRONG_SINGLE if a.animated else core.STRONG_SINGLE,
                                  progress=progress)
     scenes, duration = report.scenes, report.duration
     print()
-    files = core.export_lists(scenes, a.movie, out)
+    files = core.export_lists(scenes, a.movie, out, frames=report.frames)
     print(f"\n{len(scenes)} scene(s) flagged in {core.fmt_ts(duration)}:")
     for s in scenes:
         print(f"  Scene {s.index}: {core.fmt_ts(s.start)} to {core.fmt_ts(s.end, round_up=True)}  ({s.duration:.1f}s)  {s.label_text()}")

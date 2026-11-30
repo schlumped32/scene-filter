@@ -182,6 +182,10 @@ footer { display: none !important; }
 .sf-card code { background: var(--sf-row) !important; color: var(--sf-text) !important; border-radius: 6px;
   padding: 1px 5px; overflow-wrap: anywhere; }
 
+/* Warning when an explicit category is switched off */
+.sf-warning { font-size: 13px; padding: 9px 12px; border-radius: 11px; background: var(--sf-tag-bg);
+  color: var(--sf-tag-fg); }
+
 /* Review summary */
 .sf-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 2px; }
 .sf-count { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; color: var(--sf-text); }

@@ -99,12 +99,13 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
         path, run_dir, double_check=double_check, sample_fps=sample_fps, threshold=threshold, classes=classes, padding=padding,
         merge_gap=merge_gap, min_hits=int(min_hits),
         strong_single=core.ANIMATED_STRONG_SINGLE if animated else core.STRONG_SINGLE,
-        progress=lambda f, msg: progress(f, desc=msg),
+        progress=lambda f, msg: progress(f, desc=msg), animated=animated,
     )
     scenes, duration = report.scenes, report.duration
-    files = core.export_lists(scenes, path, run_dir)
+    files = core.export_lists(scenes, path, run_dir, frames=report.frames)
     summary = review.summary_html(len(scenes), sum(s.duration for s in scenes), duration, time.time() - t0,
-                                  report.suspicious, report.accurate_model, double_check, animated)
+                                  report.suspicious, report.accurate_model, double_check, animated,
+                                  second_opinion=report.second_opinion)
     # A fresh list every scan, all ticked, so ticks from a previous movie never carry over.
     picks = SceneList(review.scene_rows(scenes), value=[s.index for s in scenes], label=SCENES_LABEL,
                       visible=bool(scenes), elem_classes="sf-scenes", padding=False)
@@ -187,6 +188,7 @@ def build_ui() -> gr.Blocks:
                     min_hits = gr.Slider(1, 5, value=2, step=1, label="Frames a scene needs to count")
                 double_check = gr.Checkbox(True, label="Double-check suspicious moments with the accurate detector",
                                            info="Recommended. A little slower.")
+            warning = gr.HTML(review.category_warning(core.DEFAULT_CLASSES), padding=False)
             scan_btn = gr.Button("Scan movie", variant="primary", size="lg")
 
         with gr.Column(elem_classes="sf-card"):
@@ -204,12 +206,14 @@ def build_ui() -> gr.Blocks:
                 export_btn = gr.Button("Save filtered movie", variant="primary", size="lg", scale=3)
                 folder_btn = gr.Button("Open output folder", visible=IS_MAC or os.name == "nt", scale=2)
             result = gr.Markdown()
-            files = gr.File(label="Timestamp lists (CSV, JSON, text, Kodi skip file)", file_count="multiple",
+            files = gr.File(label="Timestamp lists and detail log (CSV, JSON, text, Kodi skip file)",
+                            file_count="multiple",
                             elem_classes="sf-boxed")
 
         scan_btn.click(do_scan, [upload, typed, animated, sensitivity, classes, sample_fps, padding, merge_gap, min_hits,
                                  double_check], [state, summary, picks, files, result])
         pick_btn.click(pick_movie, [typed], [typed, upload])
+        classes.change(review.category_warning, [classes], [warning])
         upload.upload(lambda: "", None, typed)  # a dropped movie replaces a chosen one
         folder_btn.click(show_output, [state], [result])
         export_btn.click(do_export, [state, picks, mode, mute], [files, result])

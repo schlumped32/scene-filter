@@ -661,8 +661,25 @@ def scan(
 
 # ---------------------------------------------------------------- exports
 
-def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path) -> dict[str, str]:
-    """Write CSV, JSON, a plain-text list and a Kodi .edl skip file. Only scenes with include=True."""
+def export_details(scenes: list[Scene], frames: list[FrameInfo], path: Path) -> None:
+    """The detail log: every closely-looked-at frame with every label and score from both AIs, faces included,
+    and which flagged scene it falls in (empty if none). Text only; this is what tuning works from."""
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["time", "seconds", "scene", "nudenet", "faces", "explicit_score", "woman_score", "certainty"])
+        for fr in frames:
+            scene = next((s for s in scenes if s.start <= fr.t <= s.end), None)
+            body = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if not d["class"].startswith("FACE_"))
+            faces = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if d["class"].startswith("FACE_"))
+            w.writerow([fmt_ts(fr.t, True), round(fr.t, 3), scene.index if scene else "", body, faces,
+                        "" if fr.nsfw is None else f"{fr.nsfw:.2f}", "" if fr.woman is None else f"{fr.woman:.2f}",
+                        scene.certainty if scene else ""])
+
+
+def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
+                 frames: Optional[list[FrameInfo]] = None) -> dict[str, str]:
+    """Write CSV, JSON, a plain-text list and a Kodi .edl skip file. Only scenes with include=True.
+    With frames, also the detail log; an existing detail log from the scan is listed either way."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = Path(movie_path).stem
@@ -673,11 +690,12 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path) -> d
     with open(p, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["scene", "start", "end", "duration_s", "first_detected", "last_detected",
-                    "start_seconds", "end_seconds", "detected", "peak_confidence"])
+                    "start_seconds", "end_seconds", "detected", "peak_confidence", "certainty"])
         for s in kept:
             w.writerow([s.index, fmt_ts(s.start, True), fmt_ts(s.end, True), round(s.duration, 1),
                         fmt_ts(s.first_seen, True), fmt_ts(s.last_seen, True),
-                        round(s.start, 3), round(s.end, 3), s.label_text(), round(s.peak_score, 2)])
+                        round(s.start, 3), round(s.end, 3), s.label_text(), round(s.peak_score, 2),
+                        s.certainty])
     files["csv"] = str(p)
 
     p = out_dir / f"{stem}_scenes.json"
@@ -697,6 +715,12 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path) -> d
     p = out_dir / f"{stem}.edl"
     p.write_text("".join(f"{s.start:.3f}\t{s.end:.3f}\t0\n" for s in kept), encoding="utf-8")
     files["edl"] = str(p)
+
+    p = out_dir / f"{stem}_details.csv"
+    if frames is not None:
+        export_details(scenes, frames, p)
+    if p.exists():
+        files["details"] = str(p)
     return files
 
 

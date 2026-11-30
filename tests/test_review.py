@@ -30,7 +30,7 @@ def test_apply_picks_only_current_scenes():
 def test_scene_rows_for_the_scene_list():
     rows = review.scene_rows([s(1, 3422.0, 3429.4, ["FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED"], 0.884)])
     assert rows == [{"index": 1, "time": "00:57:02 – 00:57:10", "tag": "Exposed breast, Exposed buttocks",
-                     "confidence": 88, "thumb": None, "thumb_light": None}]
+                     "confidence": 88, "certainty": "sure", "thumb": None, "thumb_light": None}]
 
 
 def test_file_url_quotes_spaces_and_accents():
@@ -48,3 +48,27 @@ def test_scene_rows_with_previews():
 def test_scene_rows_without_preview():
     row = review.scene_rows([s(1, 10, 14, ["FEMALE_BREAST_EXPOSED"], .9)])[0]
     assert row["thumb"] is None and row["thumb_light"] is None
+
+
+def test_category_warning_names_missing():
+    w = review.category_warning(["FEMALE_BREAST_EXPOSED", "FEMALE_GENITALIA_EXPOSED"])
+    assert "Exposed genitals (M)" in w and "Exposed buttocks" in w and "Exposed breast" not in w
+
+
+def test_category_warning_empty_when_all_on():
+    from scene_filter import core
+    assert review.category_warning(list(core.EXPLICIT_CLASSES)) == ""
+
+
+def test_rows_carry_certainty():
+    sc = s(1, 10, 14, ["FEMALE_BREAST_EXPOSED"], .9)
+    sc.certainty = "less sure"
+    assert review.scene_rows([sc])[0]["certainty"] == "less sure"
+
+
+def test_summary_mentions_second_opinion():
+    on = review.summary_html(2, 12.0, 5534, 61, 7, accurate=True, double_check=True, animated=False,
+                             second_opinion=True)
+    off = review.summary_html(2, 12.0, 5534, 61, 7, accurate=True, double_check=True, animated=False,
+                              second_opinion=False)
+    assert "two AIs" in on and "Second opinion unavailable" in off

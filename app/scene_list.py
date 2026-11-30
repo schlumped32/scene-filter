@@ -21,6 +21,7 @@ _TEMPLATE = """
           <span class="sf-row-main">
             <span class="sf-time">${r.time}</span>
             <span class="sf-tag">${r.tag}</span>
+            ${r.certainty === 'less sure' ? `<span class="sf-unsure" title="Only one AI flagged this, or it may be a man. Still ticked: untick it if it's fine.">Less sure</span>` : ''}
           </span>
         </label>
         <span class="sf-conf"><b>${r.confidence}%</b><span class="sf-meter"><i style="width:${r.confidence}%"></i></span></span>
@@ -50,6 +51,8 @@ _CSS = """
 .sf-time { font-family: var(--sf-mono); font-size: 13px; font-variant-numeric: tabular-nums; color: var(--sf-text); }
 .sf-tag { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: var(--sf-tag-bg);
   color: var(--sf-tag-fg); }
+.sf-unsure { font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 99px; color: var(--sf-tag-fg);
+  border: 1.5px dashed var(--sf-tag-fg); }
 .sf-conf { display: grid; justify-items: end; gap: 4px; font-size: 12px; color: var(--sf-muted);
   font-variant-numeric: tabular-nums; }
 .sf-conf b { font-weight: 700; }
