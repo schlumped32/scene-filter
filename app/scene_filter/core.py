@@ -32,6 +32,20 @@ OPTIONAL_CLASSES = {
     "BELLY_EXPOSED": "Exposed belly",
 }
 ALL_CLASSES = {**EXPLICIT_CLASSES, **OPTIONAL_CLASSES}
+# The second opinion's own label: CLIP judged the whole picture explicit. Not a "Look for" choice.
+EXPLICIT_PICTURE = "EXPLICIT_PICTURE"
+LABEL_TEXT = {**ALL_CLASSES, EXPLICIT_PICTURE: "Explicit picture (second opinion)"}
+
+# Second opinion (CLIP + LAION's scorer). Starting values; tuned on the owner's labeled scans.
+CLIP_FPS = 0.5               # whole-movie check: one frame every 2 seconds (1 a second doubled scan time)
+CLIP_FIND = 0.6              # whole-movie check: this explicit or more makes a moment suspicious
+CLIP_FIND_ANIMATED = 0.85    # ...for animated movies, which can look "explicit" to CLIP
+CLIP_CONFIRM = 0.7           # close look: this explicit or more counts a frame on CLIP's word alone
+CLIP_AGREE = 0.5             # close look: a NudeNet hit with at least this from CLIP means both AIs agree
+WOMAN_MIN = 0.35             # below this, CLIP thinks "shirtless man" rather than "topless woman"
+MALE_CHEST_MIN = 0.4         # NudeNet "shirtless male chest" / face labels count from this score
+SURE_NUDENET = 0.75          # one AI alone is "sure" from these scores
+SURE_CLIP = 0.85
 DEFAULT_CLASSES = list(EXPLICIT_CLASSES)
 
 # Animated films fool the detector (it was trained on photos): Toy Story 2 scored up to 71% with no nudity.
@@ -172,13 +186,30 @@ class Scene:
     thumbnail: Optional[str] = None        # heavily blurred preview
     thumbnail_light: Optional[str] = None  # lightly blurred preview, for "Look closer"
     include: bool = True
+    certainty: str = "sure"   # "sure" or "less sure" (still ticked: the owner's choice)
 
     @property
     def duration(self) -> float:
         return self.end - self.start
 
     def label_text(self) -> str:
-        return ", ".join(ALL_CLASSES.get(l, l) for l in self.labels)
+        return ", ".join(LABEL_TEXT.get(l, l) for l in self.labels)
+
+
+@dataclass
+class FrameInfo:
+    """One closely-looked-at frame: every NudeNet label it got (faces included) and the second opinion's scores
+    (None when the second opinion isn't available)."""
+    t: float
+    detections: list[dict]
+    nsfw: Optional[float] = None
+    woman: Optional[float] = None
+
+
+def make_judge(model_path: Path, threads: int = 0):
+    from .judge import Judge  # imported lazily: only scans with the second opinion need it
+
+    return Judge(model_path, threads)
 
 
 def make_detector(threads: int = 0, model_path: Optional[Path] = None, resolution: int = 320):
@@ -252,9 +283,13 @@ def detect_hits(
     progress: Optional[ProgressFn] = None,
     keep_frames_for: Optional[dict] = None,
     workers: Optional[int] = None,
+    judge_path: Optional[Path] = None,
+    clip_find: float = CLIP_FIND,
 ) -> list[Hit]:
     """Run the detector over sampled frames and return the frames that matched.
-    The movie is split into equal parts that are decoded and checked side by side."""
+    The movie is split into equal parts that are decoded and checked side by side. With judge_path, the second
+    opinion also looks at one frame a second and flags any it finds explicit enough, so moments NudeNet missed
+    get a close look too."""
     classes = set(classes or DEFAULT_CLASSES)
     duration = probe(path)["duration"]
     expected = max(1, int(duration * sample_fps))
@@ -273,18 +308,25 @@ def detect_hits(
     done = [0]
     errors: list[BaseException] = []
 
+    every = max(1, round(sample_fps / CLIP_FPS))  # judge every Nth frame: about one a second
+
     def run(start, length):
         try:
             det = make_detector(threads) if n_workers > 1 else get_detector()
+            judge = make_judge(judge_path, threads) if judge_path else None
             for t, frame in iter_frames(path, sample_fps, start, length):
                 if errors:
                     return
-                found = [d for d in det.detect(frame) if d["class"] in classes and d["score"] >= threshold]
+                found = {d["class"]: d["score"] for d in det.detect(frame)
+                         if d["class"] in classes and d["score"] >= threshold}
+                if judge and round(t * sample_fps) % every == 0:
+                    nsfw = float(judge.assess(frame[None])[0][0])
+                    if nsfw >= clip_find:
+                        found[EXPLICIT_PICTURE] = nsfw
                 with lock:
                     done[0] += 1
                     if found:
-                        hits.append(Hit(t=t, score=max(d["score"] for d in found),
-                                        labels=sorted({d["class"] for d in found})))
+                        hits.append(Hit(t=t, score=max(found.values()), labels=sorted(found)))
                         if keep_frames_for is not None:
                             keep_frames_for[t] = frame.copy()
         except BaseException as e:  # surfaced below, after the other parts stop
@@ -339,25 +381,37 @@ def suspicious_windows(hits: list[Hit], duration: float, margin: float = REFINE_
     return [(a, b) for a, b in out if b > a]
 
 
-def refine_hits(
+def _nudenet_hits(f: FrameInfo, classes, threshold: float) -> dict:
+    return {d["class"]: d["score"] for d in f.detections if d["class"] in classes and d["score"] >= threshold}
+
+
+def _counts(f: FrameInfo, classes, threshold: float, clip_confirm: Optional[float]) -> bool:
+    return bool(_nudenet_hits(f, classes, threshold)) or (
+        clip_confirm is not None and f.nsfw is not None and f.nsfw >= clip_confirm)
+
+
+def refine_frames(
     path: str,
     windows: list[tuple[float, float]],
     threshold: float,
     classes: Optional[Iterable[str]] = None,
     model_path: Optional[Path] = None,
+    judge_path: Optional[Path] = None,
+    clip_confirm: Optional[float] = CLIP_CONFIRM,
     refine_fps: float = REFINE_FPS,
     progress: Optional[ProgressFn] = None,
     keep_frames_for: Optional[dict] = None,
-) -> list[Hit]:
+) -> list[FrameInfo]:
     """Stage 2: look at each window closely (refine_fps frames a second) with the accurate model if we have it,
-    otherwise the quick one. Only these hits decide the final scenes."""
+    otherwise the quick one, plus the second opinion when available. Returns every frame looked at, with all
+    NudeNet labels from 0.2 up (faces included) and the second opinion's scores; these decide the final scenes."""
     classes = set(classes or DEFAULT_CLASSES)
     box = ACCURATE_RESOLUTION if model_path else FRAME_BOX
     expected = max(1, int(sum(b - a for a, b in windows) * refine_fps))
     n_workers, threads = scan_workers()
     n_workers = max(1, min(n_workers, len(windows)))
     todo = list(windows)
-    hits: list[Hit] = []
+    frames: list[FrameInfo] = []
     lock = threading.Lock()
     done = [0]
     errors: list[BaseException] = []
@@ -365,23 +419,25 @@ def refine_hits(
     def run():
         try:
             det = make_detector(threads, model_path, box)
+            judge = make_judge(judge_path, threads) if judge_path else None
             while True:
                 with lock:
                     if not todo or errors:
                         return
                     a, b = todo.pop(0)
                 for t, frame in iter_frames(path, refine_fps, a, b - a, box=box):
-                    found = [d for d in det.detect(frame) if d["class"] in classes and d["score"] >= threshold]
+                    info = FrameInfo(t, [d for d in det.detect(frame) if d["score"] >= 0.2])
+                    if judge:
+                        nsfw, woman = judge.assess(frame[None])
+                        info.nsfw, info.woman = float(nsfw[0]), float(woman[0])
                     with lock:
                         done[0] += 1
-                        if found:
-                            hits.append(Hit(t=t, score=max(d["score"] for d in found),
-                                            labels=sorted({d["class"] for d in found})))
-                            if keep_frames_for is not None:
-                                import cv2
+                        frames.append(info)
+                        if keep_frames_for is not None and _counts(info, classes, threshold, clip_confirm):
+                            import cv2
 
-                                keep_frames_for[t] = cv2.resize(frame, (FRAME_BOX, FRAME_BOX),
-                                                                interpolation=cv2.INTER_AREA)
+                            keep_frames_for[t] = cv2.resize(frame, (FRAME_BOX, FRAME_BOX),
+                                                            interpolation=cv2.INTER_AREA)
         except BaseException as e:
             errors.append(e)
 
@@ -393,13 +449,69 @@ def refine_hits(
                 if progress:
                     progress(min(0.99, done[0] / expected),
                              f"Double-checking {len(windows)} suspicious moment(s)"
-                             + (" with the accurate detector" if model_path else ""))
+                             + (" with both AIs" if judge_path else
+                                " with the accurate detector" if model_path else ""))
     if errors:
         raise errors[0]
     if progress:
         progress(1.0, "Double-check finished")
-    hits.sort(key=lambda h: h.t)
+    frames.sort(key=lambda f: f.t)
+    return frames
+
+
+def frame_hits(frames: list[FrameInfo], classes, threshold: float, clip_confirm: Optional[float]) -> list[Hit]:
+    """The frames that count: a ticked NudeNet label at the threshold, or (with the second opinion) a CLIP score of
+    clip_confirm or more."""
+    hits = []
+    for f in frames:
+        found = _nudenet_hits(f, classes, threshold)
+        if clip_confirm is not None and f.nsfw is not None and f.nsfw >= clip_confirm:
+            found[EXPLICIT_PICTURE] = f.nsfw
+        if found:
+            hits.append(Hit(t=f.t, score=max(found.values()), labels=sorted(found)))
     return hits
+
+
+def _male_signal(f: FrameInfo) -> bool:
+    """Signs a frame shows a man rather than a woman. No faces at all is not a sign either way."""
+    scores = {}
+    for d in f.detections:
+        scores[d["class"]] = max(scores.get(d["class"], 0.0), d["score"])
+    if f.woman is not None and f.woman < WOMAN_MIN:
+        return True
+    if scores.get("MALE_BREAST_EXPOSED", 0) >= MALE_CHEST_MIN:
+        return True
+    return scores.get("FACE_MALE", 0) >= MALE_CHEST_MIN and scores.get("FACE_FEMALE", 0) < MALE_CHEST_MIN
+
+
+def certainty(scene: Scene, frames: list[FrameInfo], classes, threshold: float, judge_on: bool) -> str:
+    """"sure" or "less sure" for a scene, from the frames that count inside it. Never removes a scene.
+    Less sure when it's only about breasts and most frames look like a man; or (with the second opinion) when the
+    two AIs never agree and neither is very confident on its own."""
+    clip_confirm = CLIP_CONFIRM if judge_on else None
+    inside = [f for f in frames if scene.start <= f.t <= scene.end and _counts(f, classes, threshold, clip_confirm)]
+    if not inside:
+        return "sure"
+    breast_only = set(scene.labels) <= {"FEMALE_BREAST_EXPOSED", EXPLICIT_PICTURE}
+    if breast_only and sum(_male_signal(f) for f in inside) * 2 > len(inside):
+        return "less sure"
+    if not judge_on:
+        return "sure"
+    peak_nn = max((max(_nudenet_hits(f, classes, threshold).values(), default=0.0) for f in inside), default=0.0)
+    peak_clip = max((f.nsfw or 0.0 for f in inside), default=0.0)
+    agree = any(_nudenet_hits(f, classes, threshold) and (f.nsfw or 0.0) >= CLIP_AGREE for f in inside)
+    return "sure" if agree or peak_nn >= SURE_NUDENET or peak_clip >= SURE_CLIP else "less sure"
+
+
+def build_scenes(frames: list[FrameInfo], classes, threshold: float, judge_on: bool, duration: float,
+                 padding: float, merge_gap: float, needed: int, strong_single: float) -> tuple[list[Scene], list[Hit]]:
+    """Frames -> hits -> scenes, each with its certainty."""
+    classes = set(classes or DEFAULT_CLASSES)
+    hits = frame_hits(frames, classes, threshold, CLIP_CONFIRM if judge_on else None)
+    scenes = merge_hits(hits, duration, padding, merge_gap, needed, strong_single)
+    for s in scenes:
+        s.certainty = certainty(s, frames, classes, threshold, judge_on)
+    return scenes, hits
 
 
 def merge_hits(
@@ -492,6 +604,8 @@ class ScanReport:
     duration: float
     suspicious: int = 0          # moments the quick pass sent for a closer look
     accurate_model: bool = False  # True if the closer look used the accurate model
+    second_opinion: bool = False  # True if CLIP + LAION's scorer took part
+    frames: list = field(default_factory=list)  # every closely-looked-at frame (FrameInfo), for the detail log
 
 
 def scan(
@@ -507,6 +621,7 @@ def scan(
     thumbnails: bool = True,
     progress: Optional[ProgressFn] = None,
     double_check: bool = True,
+    animated: bool = False,
 ) -> ScanReport:
     """Full scan. With double_check (the default) it runs in two stages:
       1. a quick pass over the whole movie, loose enough that little slips past;
@@ -524,15 +639,21 @@ def scan(
         scenes = merge_hits(hits, duration, padding, merge_gap, min_hits, strong_single)
         report = ScanReport(scenes, duration)
     else:
-        model = ensure_accurate_model(part(0.0, 0.05))
-        quick = detect_hits(path, sample_fps, max(0.25, threshold - STAGE1_SLACK), classes, part(0.05, 0.75))
+        from .judge import ensure_clip_model
+
+        model = ensure_accurate_model(part(0.0, 0.03))
+        clip = ensure_clip_model(part(0.03, 0.06))
+        quick = detect_hits(path, sample_fps, max(0.25, threshold - STAGE1_SLACK), classes, part(0.06, 0.75),
+                            judge_path=clip, clip_find=CLIP_FIND_ANIMATED if animated else CLIP_FIND)
         windows = suspicious_windows(quick, duration)
-        hits = refine_hits(path, windows, threshold, classes, model, REFINE_FPS, part(0.75, 1.0), frames)
+        looked = refine_frames(path, windows, threshold, classes, model, clip,
+                               CLIP_CONFIRM if clip else None, REFINE_FPS, part(0.75, 1.0), frames)
         # min_hits counts frames at the normal sampling rate; scale it to the closer look's rate,
         # so "2 frames" still means "about a second of footage".
         needed = max(1, round(min_hits * REFINE_FPS / sample_fps))
-        scenes = merge_hits(hits, duration, padding, merge_gap, needed, strong_single)
-        report = ScanReport(scenes, duration, len(windows), model is not None)
+        scenes, hits = build_scenes(looked, classes, threshold, clip is not None, duration, padding, merge_gap,
+                                    needed, strong_single)
+        report = ScanReport(scenes, duration, len(windows), model is not None, clip is not None, looked)
     if thumbnails:
         save_thumbnails(scenes, frames, hits, Path(out_dir) / "thumbnails")
     return report

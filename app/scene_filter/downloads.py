@@ -67,6 +67,6 @@ def ensure_model(url: str, dest: Path, label: str,
         return dest
     except Exception as e:
         _failed.add(url)
-        print(f"{label[0].upper() + label[1:]} unavailable: {e}", flush=True)
+        print(f"Couldn't download {label}, carrying on without it: {e}", flush=True)
         part.unlink(missing_ok=True)
         return None
