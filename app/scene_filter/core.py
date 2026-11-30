@@ -289,7 +289,7 @@ def detect_hits(
 ) -> list[Hit]:
     """Run the detector over sampled frames and return the frames that matched.
     The movie is split into equal parts that are decoded and checked side by side. With judge_path, the second
-    opinion also looks at one frame every CLIP_FPS seconds and flags any it finds explicit enough, so moments NudeNet missed
+    opinion also looks at CLIP_FPS frames a second (every 2 s by default) and flags any it finds explicit enough, so moments NudeNet missed
     get a close look too."""
     classes = set(classes or DEFAULT_CLASSES)
     duration = probe(path)["duration"]
