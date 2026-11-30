@@ -46,3 +46,55 @@ def woman_scores(emb: np.ndarray) -> np.ndarray:
     logits -= logits.max(axis=1, keepdims=True)
     p = np.exp(logits)
     return p[:, 1] / p.sum(axis=1)
+
+
+# ------------------------------------------------------------------ the CLIP image model
+
+import os  # noqa: E402
+from typing import Callable, Optional  # noqa: E402
+
+MODELS_DIR = Path(os.environ.get("SCENE_FILTER_MODELS") or Path.home() / ".scene-filter" / "models")
+CLIP_URL = "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx"
+CLIP_MEAN = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
+CLIP_STD = np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
+
+
+def ensure_clip_model(progress: Optional[Callable[[float, str], None]] = None) -> Optional[Path]:
+    """The CLIP image model's path, downloaded the first time (about 90 MB). None if it can't be had; the scan
+    then runs without the second opinion and says so."""
+    from .downloads import ensure_model
+
+    return ensure_model(CLIP_URL, MODELS_DIR / "clip_b32_vision.onnx", "the second-opinion AI", progress)
+
+
+def preprocess(frames_bgr: np.ndarray) -> np.ndarray:
+    """Frames (N x H x W x 3, OpenCV's BGR order) -> CLIP's input (N x 3 x 224 x 224), normalised the way CLIP was
+    trained. Scan frames are already square (letterboxed), so a plain resize keeps the whole picture."""
+    import cv2
+
+    out = np.empty((len(frames_bgr), 224, 224, 3), np.float32)
+    for i, f in enumerate(frames_bgr):
+        out[i] = cv2.resize(f, (224, 224), interpolation=cv2.INTER_CUBIC)[..., ::-1] / 255.0
+    return ((out - CLIP_MEAN) / CLIP_STD).transpose(0, 3, 1, 2).astype(np.float32)
+
+
+class Judge:
+    """The second opinion for a batch of frames: how explicit each is, and how likely it shows a woman rather than
+    a man. One per worker thread (threads=0 lets onnxruntime use every core)."""
+
+    def __init__(self, model_path: Path, threads: int = 0):
+        import onnxruntime as ort
+
+        opts = ort.SessionOptions()
+        if threads:
+            opts.intra_op_num_threads = threads
+            opts.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(model_path), opts, providers=["CPUExecutionProvider"])
+
+    def embed(self, frames_bgr: np.ndarray) -> np.ndarray:
+        emb = self.session.run(["image_embeds"], {"pixel_values": preprocess(frames_bgr)})[0]
+        return emb / np.linalg.norm(emb, axis=1, keepdims=True)
+
+    def assess(self, frames_bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        emb = self.embed(frames_bgr)
+        return nsfw_scores(emb), woman_scores(emb)

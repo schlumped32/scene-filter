@@ -314,70 +314,15 @@ ACCURATE_URL = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-wei
 ACCURATE_RESOLUTION = 640
 REFINE_FPS = 6.0        # frames per second checked around each suspicious moment
 REFINE_MARGIN = 1.0     # seconds checked before and after it
-_download_failed = False
 STAGE1_SLACK = 0.15     # the quick pass flags anything within this much of the threshold, so little slips past
-
-
-def _model_loads(path: Path) -> bool:
-    try:
-        import onnxruntime as ort
-
-        ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
-        return True
-    except Exception:
-        return False
 
 
 def ensure_accurate_model(progress: Optional[ProgressFn] = None) -> Optional[Path]:
     """Return the accurate model's path, downloading it the first time. None if it can't be had
     (no internet, say); the re-check then uses the quick model instead."""
-    global _download_failed
-    if ACCURATE_MODEL.is_file():
-        return ACCURATE_MODEL
-    if _download_failed:
-        return None  # already failed this session (offline?): don't make every scan wait on it again
-    import ssl
-    import urllib.error
-    import urllib.request
+    from .downloads import ensure_model
 
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    part = ACCURATE_MODEL.with_suffix(".part")
-    try:
-        # Try the bundled certificate list first (the bundled Python can't always see the system's, on macOS
-        # especially), then the computer's own (needed behind some company or school networks).
-        contexts = []
-        try:
-            import certifi
-
-            contexts.append(ssl.create_default_context(cafile=certifi.where()))
-        except ImportError:
-            pass
-        contexts.append(ssl.create_default_context())
-        for i, ctx in enumerate(contexts):
-            try:
-                r = urllib.request.urlopen(ACCURATE_URL, timeout=30, context=ctx)
-                break
-            except urllib.error.URLError as e:
-                if i == len(contexts) - 1 or not isinstance(e.reason, ssl.SSLError):
-                    raise
-        with r, open(part, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            got = 0
-            while chunk := r.read(1 << 20):
-                f.write(chunk)
-                got += len(chunk)
-                if progress and total:
-                    progress(got / total * 0.99, f"Downloading the accurate detector (one time): "
-                                                 f"{got >> 20} of {total >> 20} MB")
-        if not _model_loads(part):
-            raise RuntimeError("downloaded model file is damaged")
-        part.replace(ACCURATE_MODEL)
-        return ACCURATE_MODEL
-    except Exception as e:
-        _download_failed = True
-        print(f"Accurate detector unavailable, using the quick one for the re-check: {e}", flush=True)
-        part.unlink(missing_ok=True)
-        return None
+    return ensure_model(ACCURATE_URL, ACCURATE_MODEL, "the accurate detector", progress)
 
 
 def suspicious_windows(hits: list[Hit], duration: float, margin: float = REFINE_MARGIN) -> list[tuple[float, float]]:
