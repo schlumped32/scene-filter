@@ -50,12 +50,11 @@ Within 3, **CLIP's fast version (ViT-B/32)** *(Claude's call)*, so it can afford
 so it couldn't find misses. Cost of this call: LAION's test set only covers the large version, so the fast scorer's
 accuracy is checked on the owner's labeled scans, not in advance.
 
-## The owner's decision
+## Decided by the owner
 
-**What happens to a "Less sure" scene?**
-- (a) Listed and **ticked** (gets filtered unless unticked): safest for kids, but the false alarms stay in the way.
-- (b) Listed and **unticked** (left alone unless ticked): far fewer wrong cuts, but a real scene the AIs doubted
-  plays unless the parent ticks it.
+**A "Less sure" scene is listed and ticked** (option a): it gets filtered unless the parent unticks it. A wrong cut
+costs a few seconds of movie; a miss costs what the parent was trying to avoid. The scene list marks it "Less sure" so
+false alarms are quick to spot and untick.
 
 ## Left to the builder
 
