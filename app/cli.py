@@ -48,7 +48,7 @@ def main(argv=None) -> int:
                                  progress=progress)
     scenes, duration = report.scenes, report.duration
     print()
-    files = core.export_lists(scenes, a.movie, out, frames=report.frames)
+    files = core.export_lists(scenes, a.movie, out, frames=report.frames, quick_scores=report.quick_scores)
     print(f"\n{len(scenes)} scene(s) flagged in {core.fmt_ts(duration)}:")
     for s in scenes:
         print(f"  Scene {s.index}: {core.fmt_ts(s.start)} to {core.fmt_ts(s.end, round_up=True)}  ({s.duration:.1f}s)  {s.label_text()}")

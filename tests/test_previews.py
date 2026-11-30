@@ -104,3 +104,12 @@ def test_scenes_csv_columns_line_up(tmp_path):
     scenes, _ = _scene_and_hits()
     rows = list(csv.reader(open(core.export_lists(scenes, "movie.mp4", tmp_path)["csv"], encoding="utf-8")))
     assert rows[0][-1] == "certainty" and len(rows[0]) == len(rows[1]) and rows[1][-1] == "sure"
+
+
+def test_details_csv_includes_quick_pass_scores(tmp_path):
+    import csv
+
+    scenes, _ = _scene_and_hits()
+    path = core.export_lists(scenes, "movie.mp4", tmp_path, frames=[], quick_scores=[(4.0, 0.33), (6.0, 0.12)])["details"]
+    rows = list(csv.DictReader(open(path, encoding="utf-8")))
+    assert [(r["pass"], r["seconds"], r["explicit_score"]) for r in rows] == [("quick", "4.0", "0.33"), ("quick", "6.0", "0.12")]

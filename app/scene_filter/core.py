@@ -37,7 +37,7 @@ EXPLICIT_PICTURE = "EXPLICIT_PICTURE"
 LABEL_TEXT = {**ALL_CLASSES, EXPLICIT_PICTURE: "Explicit picture (second opinion)"}
 
 # Second opinion (CLIP + LAION's scorer). Starting values; tuned on the owner's labeled scans.
-CLIP_FPS = 0.5               # whole-movie check: one frame every 2 seconds (1 a second doubled scan time)
+CLIP_FPS = 0.5               # whole-movie check: one frame every 2 seconds (owner to decide: 1 a second measured 1.7x vs 1.3x)
 CLIP_FIND = 0.6              # whole-movie check: this explicit or more makes a moment suspicious
 CLIP_FIND_ANIMATED = 0.85    # ...for animated movies, which can look "explicit" to CLIP
 CLIP_CONFIRM = 0.7           # close look: this explicit or more counts a frame on CLIP's word alone
@@ -285,10 +285,11 @@ def detect_hits(
     workers: Optional[int] = None,
     judge_path: Optional[Path] = None,
     clip_find: float = CLIP_FIND,
+    clip_log: Optional[list] = None,
 ) -> list[Hit]:
     """Run the detector over sampled frames and return the frames that matched.
     The movie is split into equal parts that are decoded and checked side by side. With judge_path, the second
-    opinion also looks at one frame a second and flags any it finds explicit enough, so moments NudeNet missed
+    opinion also looks at one frame every CLIP_FPS seconds and flags any it finds explicit enough, so moments NudeNet missed
     get a close look too."""
     classes = set(classes or DEFAULT_CLASSES)
     duration = probe(path)["duration"]
@@ -308,7 +309,7 @@ def detect_hits(
     done = [0]
     errors: list[BaseException] = []
 
-    every = max(1, round(sample_fps / CLIP_FPS))  # judge every Nth frame: about one a second
+    every = max(1, round(sample_fps / CLIP_FPS))  # judge every Nth frame: CLIP_FPS frames a second
 
     def run(start, length):
         try:
@@ -321,6 +322,9 @@ def detect_hits(
                          if d["class"] in classes and d["score"] >= threshold}
                 if judge and round(t * sample_fps) % every == 0:
                     nsfw = float(judge.assess(frame[None])[0][0])
+                    if clip_log is not None:
+                        with lock:
+                            clip_log.append((t, nsfw))  # every score, for the detail log (tuning misses)
                     if nsfw >= clip_find:
                         found[EXPLICIT_PICTURE] = nsfw
                 with lock:
@@ -472,27 +476,50 @@ def frame_hits(frames: list[FrameInfo], classes, threshold: float, clip_confirm:
     return hits
 
 
+def _overlap(a, b) -> float:
+    """How much two [x, y, w, h] boxes overlap, as a share of the smaller one."""
+    if not a or not b:
+        return 0.0
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    w = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    h = max(0, min(ay + ah, by + bh) - max(ay, by))
+    return w * h / max(1, min(aw * ah, bw * bh))
+
+
 def _male_signal(f: FrameInfo) -> bool:
-    """Signs a frame shows a man rather than a woman. No faces at all is not a sign either way."""
-    scores = {}
-    for d in f.detections:
-        scores[d["class"]] = max(scores.get(d["class"], 0.0), d["score"])
+    """Signs that a frame's "breast" flag is really a man's chest. No faces at all is not a sign either way.
+    - CLIP thinks the picture is a shirtless man rather than a topless woman;
+    - NudeNet called the same spot both "breast" and "male chest" (a man's chest elsewhere in the frame, as in a
+      love scene, is not a sign);
+    - without CLIP only: a man's face and no woman's face."""
     if f.woman is not None and f.woman < WOMAN_MIN:
         return True
-    if scores.get("MALE_BREAST_EXPOSED", 0) >= MALE_CHEST_MIN:
+    breasts = [d for d in f.detections if d["class"] == "FEMALE_BREAST_EXPOSED"]
+    chests = [d for d in f.detections if d["class"] == "MALE_BREAST_EXPOSED" and d["score"] >= MALE_CHEST_MIN]
+    if any(_overlap(c.get("box"), b.get("box")) >= 0.3 for c in chests for b in breasts):
         return True
-    return scores.get("FACE_MALE", 0) >= MALE_CHEST_MIN and scores.get("FACE_FEMALE", 0) < MALE_CHEST_MIN
+    if f.woman is None:
+        scores = {}
+        for d in f.detections:
+            scores[d["class"]] = max(scores.get(d["class"], 0.0), d["score"])
+        return scores.get("FACE_MALE", 0) >= MALE_CHEST_MIN and scores.get("FACE_FEMALE", 0) < MALE_CHEST_MIN
+    return False
 
 
-def certainty(scene: Scene, frames: list[FrameInfo], classes, threshold: float, judge_on: bool) -> str:
+def certainty(scene: Scene, frames: list[FrameInfo], classes, threshold: float, judge_on: bool,
+              clip_confirm: Optional[float] = None) -> str:
     """"sure" or "less sure" for a scene, from the frames that count inside it. Never removes a scene.
     Less sure when it's only about breasts and most frames look like a man; or (with the second opinion) when the
     two AIs never agree and neither is very confident on its own."""
-    clip_confirm = CLIP_CONFIRM if judge_on else None
+    if judge_on and clip_confirm is None:
+        clip_confirm = CLIP_CONFIRM
     inside = [f for f in frames if scene.start <= f.t <= scene.end and _counts(f, classes, threshold, clip_confirm)]
     if not inside:
         return "sure"
-    breast_only = set(scene.labels) <= {"FEMALE_BREAST_EXPOSED", EXPLICIT_PICTURE}
+    # Only a "breast" scene gets the man-or-woman check: a scene CLIP alone flagged (a nude man, say) doesn't.
+    breast_only = ("FEMALE_BREAST_EXPOSED" in scene.labels
+                   and set(scene.labels) <= {"FEMALE_BREAST_EXPOSED", EXPLICIT_PICTURE})
     if breast_only and sum(_male_signal(f) for f in inside) * 2 > len(inside):
         return "less sure"
     if not judge_on:
@@ -504,13 +531,17 @@ def certainty(scene: Scene, frames: list[FrameInfo], classes, threshold: float, 
 
 
 def build_scenes(frames: list[FrameInfo], classes, threshold: float, judge_on: bool, duration: float,
-                 padding: float, merge_gap: float, needed: int, strong_single: float) -> tuple[list[Scene], list[Hit]]:
-    """Frames -> hits -> scenes, each with its certainty."""
+                 padding: float, merge_gap: float, needed: int, strong_single: float,
+                 clip_confirm: Optional[float] = None) -> tuple[list[Scene], list[Hit]]:
+    """Frames -> hits -> scenes, each with its certainty. clip_confirm defaults to CLIP_CONFIRM with the judge on
+    (pass CLIP_FIND_ANIMATED for animated movies)."""
     classes = set(classes or DEFAULT_CLASSES)
-    hits = frame_hits(frames, classes, threshold, CLIP_CONFIRM if judge_on else None)
+    if judge_on and clip_confirm is None:
+        clip_confirm = CLIP_CONFIRM
+    hits = frame_hits(frames, classes, threshold, clip_confirm if judge_on else None)
     scenes = merge_hits(hits, duration, padding, merge_gap, needed, strong_single)
     for s in scenes:
-        s.certainty = certainty(s, frames, classes, threshold, judge_on)
+        s.certainty = certainty(s, frames, classes, threshold, judge_on, clip_confirm)
     return scenes, hits
 
 
@@ -606,6 +637,7 @@ class ScanReport:
     accurate_model: bool = False  # True if the closer look used the accurate model
     second_opinion: bool = False  # True if CLIP + LAION's scorer took part
     frames: list = field(default_factory=list)  # every closely-looked-at frame (FrameInfo), for the detail log
+    quick_scores: list = field(default_factory=list)  # (time, CLIP score) from the whole-movie check
 
 
 def scan(
@@ -643,17 +675,22 @@ def scan(
 
         model = ensure_accurate_model(part(0.0, 0.03))
         clip = ensure_clip_model(part(0.03, 0.06))
+        quick_scores: list = []
         quick = detect_hits(path, sample_fps, max(0.25, threshold - STAGE1_SLACK), classes, part(0.06, 0.75),
-                            judge_path=clip, clip_find=CLIP_FIND_ANIMATED if animated else CLIP_FIND)
+                            judge_path=clip, clip_find=CLIP_FIND_ANIMATED if animated else CLIP_FIND,
+                            clip_log=quick_scores)
         windows = suspicious_windows(quick, duration)
-        looked = refine_frames(path, windows, threshold, classes, model, clip,
-                               CLIP_CONFIRM if clip else None, REFINE_FPS, part(0.75, 1.0), frames)
+        # Cartoons can look "explicit" to CLIP: animated movies need it far surer, in the close look too.
+        clip_confirm = (CLIP_FIND_ANIMATED if animated else CLIP_CONFIRM) if clip else None
+        looked = refine_frames(path, windows, threshold, classes, model, clip, clip_confirm, REFINE_FPS,
+                               part(0.75, 1.0), frames)
         # min_hits counts frames at the normal sampling rate; scale it to the closer look's rate,
         # so "2 frames" still means "about a second of footage".
         needed = max(1, round(min_hits * REFINE_FPS / sample_fps))
         scenes, hits = build_scenes(looked, classes, threshold, clip is not None, duration, padding, merge_gap,
-                                    needed, strong_single)
-        report = ScanReport(scenes, duration, len(windows), model is not None, clip is not None, looked)
+                                    needed, strong_single, clip_confirm)
+        report = ScanReport(scenes, duration, len(windows), model is not None, clip is not None, looked,
+                            sorted(quick_scores))
     if thumbnails:
         save_thumbnails(scenes, frames, hits, Path(out_dir) / "thumbnails")
     return report
@@ -661,23 +698,30 @@ def scan(
 
 # ---------------------------------------------------------------- exports
 
-def export_details(scenes: list[Scene], frames: list[FrameInfo], path: Path) -> None:
+def export_details(scenes: list[Scene], frames: list[FrameInfo], path: Path,
+                   quick_scores: Optional[list] = None) -> None:
     """The detail log: every closely-looked-at frame with every label and score from both AIs, faces included,
     and which flagged scene it falls in (empty if none). Text only; this is what tuning works from."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["time", "seconds", "scene", "nudenet", "faces", "explicit_score", "woman_score", "certainty"])
+        w.writerow(["pass", "time", "seconds", "scene", "nudenet", "faces", "explicit_score", "woman_score",
+                    "certainty"])
         for fr in frames:
             scene = next((s for s in scenes if s.start <= fr.t <= s.end), None)
             body = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if not d["class"].startswith("FACE_"))
             faces = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if d["class"].startswith("FACE_"))
-            w.writerow([fmt_ts(fr.t, True), round(fr.t, 3), scene.index if scene else "", body, faces,
+            w.writerow(["close", fmt_ts(fr.t, True), round(fr.t, 3), scene.index if scene else "", body, faces,
                         "" if fr.nsfw is None else f"{fr.nsfw:.2f}", "" if fr.woman is None else f"{fr.woman:.2f}",
                         scene.certainty if scene else ""])
+        # The whole-movie check's scores, so a missed scene's time can be looked up while tuning.
+        for t, nsfw in quick_scores or []:
+            scene = next((s for s in scenes if s.start <= t <= s.end), None)
+            w.writerow(["quick", fmt_ts(t, True), round(t, 3), scene.index if scene else "", "", "", f"{nsfw:.2f}",
+                        "", scene.certainty if scene else ""])
 
 
 def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
-                 frames: Optional[list[FrameInfo]] = None) -> dict[str, str]:
+                 frames: Optional[list[FrameInfo]] = None, quick_scores: Optional[list] = None) -> dict[str, str]:
     """Write CSV, JSON, a plain-text list and a Kodi .edl skip file. Only scenes with include=True.
     With frames, also the detail log; an existing detail log from the scan is listed either way."""
     out_dir = Path(out_dir)
@@ -718,7 +762,7 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
 
     p = out_dir / f"{stem}_details.csv"
     if frames is not None:
-        export_details(scenes, frames, p)
+        export_details(scenes, frames, p, quick_scores)
     if p.exists():
         files["details"] = str(p)
     return files

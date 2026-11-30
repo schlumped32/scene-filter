@@ -56,7 +56,7 @@ def _frames():
 
 
 def fake_detect(path, fps, threshold, classes, progress=None, keep=None, workers=None, judge_path=None,
-                clip_find=None):
+                clip_find=None, clip_log=None):
     if progress:
         progress(1.0, "Quick pass finished")
     return [core.Hit(f.t, 0.9, ["FEMALE_BREAST_EXPOSED"]) for f in _frames()]

@@ -102,7 +102,7 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
         progress=lambda f, msg: progress(f, desc=msg), animated=animated,
     )
     scenes, duration = report.scenes, report.duration
-    files = core.export_lists(scenes, path, run_dir, frames=report.frames)
+    files = core.export_lists(scenes, path, run_dir, frames=report.frames, quick_scores=report.quick_scores)
     summary = review.summary_html(len(scenes), sum(s.duration for s in scenes), duration, time.time() - t0,
                                   report.suspicious, report.accurate_model, double_check, animated,
                                   second_opinion=report.second_opinion)
