@@ -66,10 +66,6 @@ def test_rows_carry_certainty():
     assert review.scene_rows([sc])[0]["certainty"] == "less sure"
 
 
-def test_summary_says_whether_scene_edges_were_checked():
-    args = (2, 12.0, 5534, 61, 7)
-    kw = dict(accurate=True, double_check=True, animated=False)
-    assert "Scene edges checked" in review.summary_html(*args, **kw, edges=True)
-    assert "weren't checked" in review.summary_html(*args, **kw, edges=False)
-    off = review.summary_html(*args, **kw, edges=None)   # stretching turned off: nothing to say
-    assert "edges" not in off and "two AIs" not in off
+def test_summary_has_no_second_opinion_badge():
+    h = review.summary_html(2, 12.0, 5534, 61, 7, accurate=True, double_check=True, animated=False)
+    assert "two AIs" not in h and "Second opinion" not in h

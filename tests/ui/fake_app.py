@@ -25,7 +25,7 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 (WORK / "url").unlink(missing_ok=True)
 
 sys.path.insert(0, str(APP))
-from scene_filter import core, judge  # noqa: E402
+from scene_filter import core  # noqa: E402
 
 video = WORK / "test.mp4"
 if not video.exists():
@@ -47,7 +47,7 @@ def _picture():
 
 
 def _frames():
-    """Scene 1 (10-12 s): exposed buttocks, "Sure". Scene 2 (50-51 s, well apart from scene 1): a breast flag on
+    """Scene 1 (10-12 s): exposed buttocks, "Sure". Scene 2 (50-51 s, more than the 30 s join apart): a breast flag on
     the same spot NudeNet also calls a man's chest, so "Less sure" (still ticked)."""
     sure = [core.FrameInfo(t, [{"class": "BUTTOCKS_EXPOSED", "score": 0.9}]) for t in (10, 11, 12)]
     chest = [core.FrameInfo(50 + i / 6, [{"class": "FEMALE_BREAST_EXPOSED", "score": 0.7, "box": [100, 100, 40, 40]},
@@ -74,9 +74,6 @@ def fake_refine(path, windows, threshold, classes=None, model_path=None, refine_
 core.detect_hits = fake_detect
 core.refine_frames = fake_refine
 core.ensure_accurate_model = lambda progress=None: Path("stand-in-accurate-model")
-judge.ensure_clip_model = lambda progress=None: Path("stand-in-clip-model")
-# The edge check "sees" nudity for 4 s just before scene 1, so it gets stretched.
-core.edge_scores = lambda path, windows, model_path, progress=None: [(float(t), 0.9) for t in (3, 4, 5, 6)]
 
 sys.argv = [str(APP / "app.py")]
 runpy.run_path(str(APP / "app.py"), run_name="__main__")
