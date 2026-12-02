@@ -345,6 +345,8 @@ def ensure_accurate_model(progress: Optional[ProgressFn] = None) -> Optional[Pat
     (no internet, say); the re-check then uses the quick model instead."""
     from .downloads import ensure_model
 
+    # Version 10's second AI is gone; free its 90 MB.
+    (MODELS_DIR / "clip_b32_vision.onnx").unlink(missing_ok=True)
     return ensure_model(ACCURATE_URL, ACCURATE_MODEL, "the accurate detector", progress)
 
 
@@ -481,8 +483,8 @@ def build_scenes(frames: list[FrameInfo], classes, threshold: float, duration: f
 def merge_hits(
     hits: list[Hit],
     duration: float,
-    padding: float = 1.5,
-    merge_gap: float = 3.0,
+    padding: float = DEFAULT_PADDING,
+    merge_gap: float = DEFAULT_MERGE_GAP,
     min_hits: int = 1,
     strong_single: float = STRONG_SINGLE,
 ) -> list[Scene]:

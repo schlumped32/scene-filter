@@ -142,6 +142,9 @@ def do_export(state, picked, mode_label, mute, progress=gr.Progress()):
     except PermissionError as e:
         raise gr.Error(_locked(e))
     except (RuntimeError, OSError) as e:
+        if "permission denied" in str(e).lower():  # ffmpeg couldn't write: the old copy is open in a player
+            raise gr.Error(f"Couldn't write {Path(dst).name}. If it's open in a video player or another program, "
+                           "close it and save again.")
         raise gr.Error(f"Couldn't save the filtered movie: {e}")
     # The movie itself isn't handed to the browser: copying a multi-GB file there is slow. It's on disk.
     return list(files.values()), (
