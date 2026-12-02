@@ -47,7 +47,7 @@ def _picture():
 
 
 def _frames():
-    """Scene 1 (10-12 s): exposed buttocks, "Sure". Scene 2 (50-51 s, more than the 30 s join apart): a breast flag on
+    """Scene 1 (10-12 s): exposed buttocks, "Sure". Scene 2 (50-51 s, well apart from scene 1): a breast flag on
     the same spot NudeNet also calls a man's chest, so "Less sure" (still ticked)."""
     sure = [core.FrameInfo(t, [{"class": "BUTTOCKS_EXPOSED", "score": 0.9}]) for t in (10, 11, 12)]
     chest = [core.FrameInfo(50 + i / 6, [{"class": "FEMALE_BREAST_EXPOSED", "score": 0.7, "box": [100, 100, 40, 40]},

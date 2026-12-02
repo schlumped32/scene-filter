@@ -528,9 +528,10 @@ def merge_hits(
 def edge_windows(scenes: list[Scene], limit: float, duration: float) -> list[tuple[float, float]]:
     """The stretches the edge check looks at: up to limit seconds before and after each scene, inside the movie,
     overlaps merged."""
+    cap = duration if duration > 0 else float("inf")   # 0 = length unknown
     raw = []
     for sc in scenes:
-        raw += [(max(0.0, sc.start - limit), sc.start), (sc.end, min(duration, sc.end + limit))]
+        raw += [(max(0.0, sc.start - limit), sc.start), (sc.end, min(cap, sc.end + limit))]
     out: list[tuple[float, float]] = []
     for a, b in sorted(w for w in raw if w[1] > w[0]):
         if out and a <= out[-1][1]:
@@ -540,9 +541,9 @@ def edge_windows(scenes: list[Scene], limit: float, duration: float) -> list[tup
     return out
 
 
-def _reach(edge: float, times: list[float], score: dict, direction: int) -> float:
-    """Walk out from edge (direction -1 = earlier, +1 = later) through the checked frames; return the farthest one at
-    the bar, stopping once STRETCH_GAP passes without one. Returns edge if none."""
+def _reach(edge: float, times: list[float], score: dict) -> float:
+    """Walk out from edge through the checked frames (in walking order); return the farthest one at the bar,
+    stopping once STRETCH_GAP passes without one. Returns edge if none."""
     far = edge
     for t in times:
         if abs(t - far) > STRETCH_GAP:
@@ -559,29 +560,33 @@ def stretch_scenes(scenes: list[Scene], scores: list[tuple[float, float]], limit
     if not scenes or limit <= 0:
         return scenes
     score = dict(scores)
+    cap = duration if duration > 0 else float("inf")   # 0 = length unknown
     step = 1.0 / STRETCH_FPS   # explicit content may start up to one check before the first one that saw it
     for sc in scenes:
         before = sorted((t for t in score if sc.start - limit <= t < sc.start), reverse=True)
         after = sorted(t for t in score if sc.end < t <= sc.end + limit)
-        first, last = _reach(sc.start, before, score, -1), _reach(sc.end, after, score, 1)
+        first, last = _reach(sc.start, before, score), _reach(sc.end, after, score)
         start = max(0.0, sc.start - limit, first - step) if first < sc.start else sc.start
-        end = min(duration, sc.end + limit, last + step) if last > sc.end else sc.end
-        sc.stretched += (sc.start - start) + (end - sc.end)
+        end = min(cap, sc.end + limit, last + step) if last > sc.end else sc.end
+        sc.stretched = (sc.start - start) + (end - sc.end)
         sc.start, sc.end = start, end
     joined: list[Scene] = []
+    found = {}   # scene -> seconds the detector itself covered, so merged scenes don't count a shared gap twice
     for sc in sorted(scenes, key=lambda x: x.start):
-        if joined and sc.start <= joined[-1].end:
+        if joined and sc.start - joined[-1].end < 1.0:   # under a second of clean video between them: join
             j = joined[-1]
             j.end = max(j.end, sc.end)
             j.first_seen, j.last_seen = min(j.first_seen, sc.first_seen), max(j.last_seen, sc.last_seen)
             j.peak_score, j.hits = max(j.peak_score, sc.peak_score), j.hits + sc.hits
             j.labels = sorted(set(j.labels) | set(sc.labels))
             j.certainty = "sure" if "sure" in (j.certainty, sc.certainty) else j.certainty
-            j.stretched += sc.stretched
+            found[id(j)] += sc.duration - sc.stretched
         else:
             joined.append(sc)
+            found[id(sc)] = sc.duration - sc.stretched
     for i, sc in enumerate(joined, 1):
         sc.index = i
+        sc.stretched = max(0.0, sc.duration - found[id(sc)])
     return joined
 
 
@@ -593,14 +598,22 @@ def edge_scores(path: str, windows: list[tuple[float, float]], model_path: Path,
     judge = Judge(model_path)
     total = max(1.0, sum(b - a for a, b in windows))
     done, out = 0.0, []
-    for a, b in windows:
-        batch = list(iter_frames(path, STRETCH_FPS, a, b - a))
-        for i in range(0, len(batch), 16):
-            chunk = batch[i:i + 16]
-            out += zip((t for t, _ in chunk), map(float, judge.assess(np.stack([f for _, f in chunk]))))
-        done += b - a
+
+    def score(chunk):   # 16 frames at a time, so a long window never sits in memory whole
+        out.extend(zip((t for t, _ in chunk), map(float, judge.assess(np.stack([f for _, f in chunk])))))
         if progress:
-            progress(min(1.0, done / total), "Checking where each scene starts and ends")
+            progress(min(1.0, (done + chunk[-1][0] - a) / total), "Checking where each scene starts and ends")
+
+    for a, b in windows:
+        chunk = []
+        for t, f in iter_frames(path, STRETCH_FPS, a, b - a):
+            chunk.append((t, f))
+            if len(chunk) == 16:
+                score(chunk)
+                chunk = []
+        if chunk:
+            score(chunk)
+        done += b - a
     return out
 
 
@@ -687,10 +700,10 @@ def scan(
         return (lambda f, m: progress(lo + (hi - lo) * f, m)) if progress else None
 
     if not double_check:
-        hits = detect_hits(path, sample_fps, threshold, classes, progress, frames)
+        end = 0.95 if stretch > 0 else 1.0   # leave room on the bar for the edge check
+        hits = detect_hits(path, sample_fps, threshold, classes, part(0.0, end), frames)
         scenes = merge_hits(hits, duration, padding, merge_gap, min_hits, strong_single)
         report = ScanReport(scenes, duration)
-        end = 1.0
     else:
         model = ensure_accurate_model(part(0.0, 0.05))
         quick = detect_hits(path, sample_fps, max(0.25, threshold - STAGE1_SLACK), classes, part(0.05, 0.75),
@@ -709,7 +722,10 @@ def scan(
         clip = ensure_clip_model(part(end, end)) if scenes else None
         report.edges = (clip is not None) if scenes else None
         if clip:
-            report.edge_scores = edge_scores(path, edge_windows(scenes, stretch, duration), clip, part(end, 1.0))
+            try:
+                report.edge_scores = edge_scores(path, edge_windows(scenes, stretch, duration), clip, part(end, 1.0))
+            except Exception:   # a damaged model file or a decode error: keep the scenes as found, and say so
+                report.edges, report.edge_scores = False, []
             scenes = report.scenes = stretch_scenes(scenes, report.edge_scores, stretch, duration)
     if thumbnails:
         save_thumbnails(scenes, frames, hits, Path(out_dir) / "thumbnails")

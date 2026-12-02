@@ -82,3 +82,45 @@ def test_detail_log_has_edge_scores(tmp_path):
     import csv
     rows = list(csv.DictReader(open(p)))
     assert [(r["seconds"], r["edge_score"]) for r in rows] == [("99.0", "0.91"), ("105", "")]
+
+
+def test_unknown_movie_length_never_flips_a_scene():
+    a, b = scene(97, 104), scene(110, 120, 2)
+    out = core.stretch_scenes([a, b], scores([(105, 0.9), (106, 0.9)]), 30, 0)
+    assert all(s.end > s.start for s in out) and out[0].end >= 104
+    assert core.edge_windows([scene(100, 110)], 30, 0) == [(70, 100), (110, 140)]
+
+
+def test_scenes_under_a_second_apart_join():
+    out = core.stretch_scenes([scene(100, 110), scene(110.5, 120, 2)], [], 30, 9000)
+    assert [(s.start, s.end) for s in out] == [(100, 120)]
+
+
+def test_shared_gap_counted_once():
+    a, b = scene(97, 104), scene(127, 134, 2)
+    [m] = core.stretch_scenes([a, b], scores((t, 0.9) for t in range(105, 127)), 30, 9000)
+    assert (m.start, m.end) == (97, 134) and m.stretched == 23
+
+
+def test_scan_keeps_scenes_when_the_edge_check_fails(monkeypatch, tmp_path):
+    from scene_filter import judge
+    monkeypatch.setattr(core, "probe", lambda p: {"duration": 200.0})
+    monkeypatch.setattr(core, "detect_hits", lambda *a, **k: [core.Hit(50.0, 0.9, ["BUTTOCKS_EXPOSED"])])
+    monkeypatch.setattr(judge, "ensure_clip_model", lambda progress=None: tmp_path / "broken.onnx")
+    def broken(*a, **k):
+        raise RuntimeError("bad model file")
+    monkeypatch.setattr(core, "edge_scores", broken)
+    r = core.scan("movie.mp4", tmp_path, double_check=False, thumbnails=False)
+    assert len(r.scenes) == 1 and r.edges is False
+
+
+def test_scan_stretches_on_the_quick_path(monkeypatch, tmp_path):
+    from scene_filter import judge
+    monkeypatch.setattr(core, "probe", lambda p: {"duration": 200.0})
+    monkeypatch.setattr(core, "detect_hits", lambda *a, **k: [core.Hit(50.0, 0.9, ["BUTTOCKS_EXPOSED"])])
+    monkeypatch.setattr(judge, "ensure_clip_model", lambda progress=None: tmp_path / "clip.onnx")
+    monkeypatch.setattr(core, "edge_scores", lambda *a, **k: [(float(t), 0.9) for t in range(40, 47)])
+    r = core.scan("movie.mp4", tmp_path, double_check=False, thumbnails=False)
+    assert r.edges is True and r.scenes[0].start == 39
+    off = core.scan("movie.mp4", tmp_path, double_check=False, thumbnails=False, stretch=0)
+    assert off.edges is None and off.scenes[0].start == 47
