@@ -53,7 +53,8 @@ def test_other_labels_still_follow_sensitivity():
     assert scenes_for([FrameInfo(t, [det(BREAST, 0.5)]) for t in (10, 10.5)], threshold=0.45)
 
 
-def test_nearby_moments_join_within_the_default_gap():
+def test_join_setting_still_joins_far_moments():
     frames = [FrameInfo(10, [det(BREAST, 0.8)]), FrameInfo(35, [det(BREAST, 0.8)])]   # 25 s apart
-    assert len(scenes_for(frames, merge_gap=core.DEFAULT_MERGE_GAP, padding=core.DEFAULT_PADDING)) == 1
-    assert core.DEFAULT_MERGE_GAP == 30 and core.DEFAULT_PADDING == 3
+    assert len(scenes_for(frames, merge_gap=30, padding=core.DEFAULT_PADDING)) == 1
+    assert len(scenes_for(frames, merge_gap=core.DEFAULT_MERGE_GAP, padding=core.DEFAULT_PADDING)) == 2
+    assert core.DEFAULT_PADDING == 3

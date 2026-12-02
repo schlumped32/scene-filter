@@ -36,10 +36,17 @@ ALL_CLASSES = {**EXPLICIT_CLASSES, **OPTIONAL_CLASSES}
 # labels need at least this much, whatever the sensitivity.
 CLASS_MIN = {"MALE_GENITALIA_EXPOSED": 0.7, "FEMALE_GENITALIA_EXPOSED": 0.7}
 MALE_CHEST_MIN = 0.4   # NudeNet's "shirtless male chest" counts from this score in the man-or-woman check
-# Flagged moments this close are one scene: the detector catches moments, not whole scenes (Mulholland Drive: 3 s
-# joins covered ~24% of the real scenes, 30 s ~50%).
-DEFAULT_MERGE_GAP = 30.0
+# Flagged moments this close are one scene. Kept short: a long join cuts whatever plot sits between two moments.
+# Stretching (below) fills out real scenes by looking at them instead.
+DEFAULT_MERGE_GAP = 3.0
 DEFAULT_PADDING = 3.0
+# Stretching: a second AI (CLIP + LAION's scorer, judge.py) checks one frame a second just before and after each
+# scene and moves the edge out while the picture still looks explicit. It never creates a scene. Mulholland Drive:
+# real nudity covered 29% -> 67% with no extra cuts outside real scenes; caught a side view NudeNet missed entirely.
+DEFAULT_STRETCH = 30.0   # seconds each side, at most
+STRETCH_BAR = 0.8        # this explicit or more keeps a scene going
+STRETCH_FPS = 1.0
+STRETCH_GAP = 2.5        # stop once this long passes with no frame at the bar (one clean frame doesn't stop it)
 DEFAULT_CLASSES = list(EXPLICIT_CLASSES)
 
 # Animated films fool the detector (it was trained on photos): Toy Story 2 scored up to 71% with no nudity.
@@ -181,6 +188,7 @@ class Scene:
     thumbnail_light: Optional[str] = None  # lightly blurred preview, for "Look closer"
     include: bool = True
     certainty: str = "sure"   # "sure" or "less sure" (still ticked: the owner's choice)
+    stretched: float = 0.0    # seconds the edge check added
 
     @property
     def duration(self) -> float:
@@ -345,8 +353,6 @@ def ensure_accurate_model(progress: Optional[ProgressFn] = None) -> Optional[Pat
     (no internet, say); the re-check then uses the quick model instead."""
     from .downloads import ensure_model
 
-    # Version 10's second AI is gone; free its 90 MB.
-    (MODELS_DIR / "clip_b32_vision.onnx").unlink(missing_ok=True)
     return ensure_model(ACCURATE_URL, ACCURATE_MODEL, "the accurate detector", progress)
 
 
@@ -519,6 +525,85 @@ def merge_hits(
     return scenes
 
 
+def edge_windows(scenes: list[Scene], limit: float, duration: float) -> list[tuple[float, float]]:
+    """The stretches the edge check looks at: up to limit seconds before and after each scene, inside the movie,
+    overlaps merged."""
+    raw = []
+    for sc in scenes:
+        raw += [(max(0.0, sc.start - limit), sc.start), (sc.end, min(duration, sc.end + limit))]
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(w for w in raw if w[1] > w[0]):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def _reach(edge: float, times: list[float], score: dict, direction: int) -> float:
+    """Walk out from edge (direction -1 = earlier, +1 = later) through the checked frames; return the farthest one at
+    the bar, stopping once STRETCH_GAP passes without one. Returns edge if none."""
+    far = edge
+    for t in times:
+        if abs(t - far) > STRETCH_GAP:
+            break
+        if score[t] >= STRETCH_BAR:
+            far = t
+    return far
+
+
+def stretch_scenes(scenes: list[Scene], scores: list[tuple[float, float]], limit: float,
+                   duration: float) -> list[Scene]:
+    """Move each scene's edges out while the edge check still scores the picture explicit (STRETCH_BAR), at most
+    limit seconds each side, then join scenes that now touch. Never adds a scene."""
+    if not scenes or limit <= 0:
+        return scenes
+    score = dict(scores)
+    step = 1.0 / STRETCH_FPS   # explicit content may start up to one check before the first one that saw it
+    for sc in scenes:
+        before = sorted((t for t in score if sc.start - limit <= t < sc.start), reverse=True)
+        after = sorted(t for t in score if sc.end < t <= sc.end + limit)
+        first, last = _reach(sc.start, before, score, -1), _reach(sc.end, after, score, 1)
+        start = max(0.0, sc.start - limit, first - step) if first < sc.start else sc.start
+        end = min(duration, sc.end + limit, last + step) if last > sc.end else sc.end
+        sc.stretched += (sc.start - start) + (end - sc.end)
+        sc.start, sc.end = start, end
+    joined: list[Scene] = []
+    for sc in sorted(scenes, key=lambda x: x.start):
+        if joined and sc.start <= joined[-1].end:
+            j = joined[-1]
+            j.end = max(j.end, sc.end)
+            j.first_seen, j.last_seen = min(j.first_seen, sc.first_seen), max(j.last_seen, sc.last_seen)
+            j.peak_score, j.hits = max(j.peak_score, sc.peak_score), j.hits + sc.hits
+            j.labels = sorted(set(j.labels) | set(sc.labels))
+            j.certainty = "sure" if "sure" in (j.certainty, sc.certainty) else j.certainty
+            j.stretched += sc.stretched
+        else:
+            joined.append(sc)
+    for i, sc in enumerate(joined, 1):
+        sc.index = i
+    return joined
+
+
+def edge_scores(path: str, windows: list[tuple[float, float]], model_path: Path,
+                progress: Optional[ProgressFn] = None) -> list[tuple[float, float]]:
+    """The edge check's score (0..1, how explicit) for one frame a second in each window."""
+    from .judge import Judge
+
+    judge = Judge(model_path)
+    total = max(1.0, sum(b - a for a, b in windows))
+    done, out = 0.0, []
+    for a, b in windows:
+        batch = list(iter_frames(path, STRETCH_FPS, a, b - a))
+        for i in range(0, len(batch), 16):
+            chunk = batch[i:i + 16]
+            out += zip((t for t, _ in chunk), map(float, judge.assess(np.stack([f for _, f in chunk]))))
+        done += b - a
+        if progress:
+            progress(min(1.0, done / total), "Checking where each scene starts and ends")
+    return out
+
+
 # Previews are always blurred. The clear frame is only used here, in memory, to make two versions:
 # heavy (today's chunky pixelation) for the scene list, and light ("Look closer": you can tell what kind of
 # scene it is, with no detail). The number is the pixel grid the 320px frame is shrunk to first.
@@ -571,6 +656,8 @@ class ScanReport:
     suspicious: int = 0          # moments the quick pass sent for a closer look
     accurate_model: bool = False  # True if the closer look used the accurate model
     frames: list = field(default_factory=list)  # every closely-looked-at frame (FrameInfo), for the detail log
+    edges: Optional[bool] = None   # True: scene edges checked; False: wanted but the AI couldn't be had; None: off
+    edge_scores: list = field(default_factory=list)  # (time, score) from the edge check, for the detail log
 
 
 def scan(
@@ -586,11 +673,12 @@ def scan(
     thumbnails: bool = True,
     progress: Optional[ProgressFn] = None,
     double_check: bool = True,
+    stretch: float = DEFAULT_STRETCH,
 ) -> ScanReport:
     """Full scan. With double_check (the default) it runs in two stages:
       1. a quick pass over the whole movie, loose enough that little slips past;
       2. a close look (6 frames a second, accurate model) at just the suspicious moments, which decides.
-    Without double_check it is the single quick pass."""
+    Without double_check it is the single quick pass. Then, with stretch > 0, the edge check stretches each scene."""
     info = probe(path)
     duration = info["duration"]
     frames: dict = {} if thumbnails else None
@@ -602,17 +690,27 @@ def scan(
         hits = detect_hits(path, sample_fps, threshold, classes, progress, frames)
         scenes = merge_hits(hits, duration, padding, merge_gap, min_hits, strong_single)
         report = ScanReport(scenes, duration)
+        end = 1.0
     else:
         model = ensure_accurate_model(part(0.0, 0.05))
         quick = detect_hits(path, sample_fps, max(0.25, threshold - STAGE1_SLACK), classes, part(0.05, 0.75),
                             class_slack=STAGE1_SLACK)
         windows = suspicious_windows(quick, duration)
-        looked = refine_frames(path, windows, threshold, classes, model, REFINE_FPS, part(0.75, 1.0), frames)
+        end = 0.95 if stretch > 0 else 1.0
+        looked = refine_frames(path, windows, threshold, classes, model, REFINE_FPS, part(0.75, end), frames)
         # min_hits counts frames at the normal sampling rate; scale it to the closer look's rate,
         # so "2 frames" still means "about a second of footage".
         needed = max(1, round(min_hits * REFINE_FPS / sample_fps))
         scenes, hits = build_scenes(looked, classes, threshold, duration, padding, merge_gap, needed, strong_single)
         report = ScanReport(scenes, duration, len(windows), model is not None, looked)
+    if stretch > 0:
+        from .judge import ensure_clip_model
+
+        clip = ensure_clip_model(part(end, end)) if scenes else None
+        report.edges = (clip is not None) if scenes else None
+        if clip:
+            report.edge_scores = edge_scores(path, edge_windows(scenes, stretch, duration), clip, part(end, 1.0))
+            scenes = report.scenes = stretch_scenes(scenes, report.edge_scores, stretch, duration)
     if thumbnails:
         save_thumbnails(scenes, frames, hits, Path(out_dir) / "thumbnails")
     return report
@@ -620,22 +718,26 @@ def scan(
 
 # ---------------------------------------------------------------- exports
 
-def export_details(scenes: list[Scene], frames: list[FrameInfo], path: Path) -> None:
-    """The detail log: every closely-looked-at frame with every NudeNet label and score, faces included, and which
-    flagged scene it falls in (empty if none). Text only; this is what tuning works from."""
+def export_details(scenes: list[Scene], frames: list[FrameInfo], path: Path,
+                   edge_scores: Optional[list] = None) -> None:
+    """The detail log: every closely-looked-at frame with every NudeNet label and score, faces included, plus every
+    edge-check score, and which flagged scene each falls in (empty if none). Text only; tuning works from this."""
+    rows = [(fr.t, fr, None) for fr in frames] + [(t, None, sc) for t, sc in (edge_scores or [])]
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["time", "seconds", "scene", "nudenet", "faces", "certainty"])
-        for fr in frames:
-            scene = next((s for s in scenes if s.start <= fr.t <= s.end), None)
-            body = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if not d["class"].startswith("FACE_"))
-            faces = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if d["class"].startswith("FACE_"))
-            w.writerow([fmt_ts(fr.t, True), round(fr.t, 3), scene.index if scene else "", body, faces,
-                        scene.certainty if scene else ""])
+        w.writerow(["time", "seconds", "scene", "nudenet", "faces", "certainty", "edge_score"])
+        for t, fr, edge in sorted(rows, key=lambda r: r[0]):
+            scene = next((s for s in scenes if s.start <= t <= s.end), None)
+            dets = fr.detections if fr else []
+            body = ";".join(f"{d['class']}:{d['score']:.2f}" for d in dets if not d["class"].startswith("FACE_"))
+            faces = ";".join(f"{d['class']}:{d['score']:.2f}" for d in dets if d["class"].startswith("FACE_"))
+            w.writerow([fmt_ts(t, True), round(t, 3), scene.index if scene else "", body, faces,
+                        scene.certainty if scene else "", f"{edge:.2f}" if edge is not None else ""])
 
 
 def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
-                 frames: Optional[list[FrameInfo]] = None, tag: str = "") -> dict[str, str]:
+                 frames: Optional[list[FrameInfo]] = None, tag: str = "",
+                 edge_scores: Optional[list] = None) -> dict[str, str]:
     """Write CSV, JSON, a plain-text list and a Kodi .edl skip file. Only scenes with include=True.
     tag goes into the list names ("_ticked" when saving, so the scan's own list is never rewritten: on Windows a list
     open in Excel can't be written). The .edl keeps the movie's name (Kodi needs that). With frames, also the
@@ -678,7 +780,7 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
 
     p = out_dir / f"{stem}_details.csv"
     if frames is not None:
-        export_details(scenes, frames, p)
+        export_details(scenes, frames, p, edge_scores)
     if p.exists():
         files["details"] = str(p)
     return files

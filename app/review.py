@@ -24,9 +24,18 @@ def _badge(suspicious: int, accurate: bool, double_check: bool) -> str:
             "couldn't be downloaded. Check your internet and scan again.</span>")
 
 
+def _edges_badge(edges) -> str:
+    if edges is None:   # stretching off, or nothing to stretch
+        return ""
+    if edges:
+        return '<span class="sf-badge">&#10003; Scene edges checked by a second AI</span>'
+    return ('<span class="sf-badge sf-badge-quick">Scene edges weren\'t checked: the second AI couldn\'t be downloaded. '
+            "Check your internet and scan again.</span>")
+
+
 def summary_html(n_scenes: int, total_s: float, duration_s: float, seconds: float, suspicious: int,
-                 accurate: bool, double_check: bool, animated: bool) -> str:
-    badge = _badge(suspicious, accurate, double_check)
+                 accurate: bool, double_check: bool, animated: bool, edges=None) -> str:
+    badge = _badge(suspicious, accurate, double_check) + _edges_badge(edges)
     scanned = f"Scanned in {seconds:.0f}s."
     if n_scenes == 0:
         hint = "If you expected some, raise the sensitivity and scan again"

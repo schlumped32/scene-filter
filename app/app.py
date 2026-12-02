@@ -86,7 +86,7 @@ def _movie_path(upload, typed: str) -> str:
 
 
 def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, merge_gap, min_hits,
-            double_check, progress=gr.Progress()):
+            double_check, stretch, progress=gr.Progress()):
     path = _movie_path(upload, typed)
     if not classes:
         raise gr.Error("Tick at least one thing to look for.")
@@ -99,12 +99,12 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
         path, run_dir, double_check=double_check, sample_fps=sample_fps, threshold=threshold, classes=classes, padding=padding,
         merge_gap=merge_gap, min_hits=int(min_hits),
         strong_single=core.ANIMATED_STRONG_SINGLE if animated else core.STRONG_SINGLE,
-        progress=lambda f, msg: progress(f, desc=msg),
+        progress=lambda f, msg: progress(f, desc=msg), stretch=float(stretch),
     )
     scenes, duration = report.scenes, report.duration
-    files = core.export_lists(scenes, path, run_dir, frames=report.frames)
+    files = core.export_lists(scenes, path, run_dir, frames=report.frames, edge_scores=report.edge_scores)
     summary = review.summary_html(len(scenes), sum(s.duration for s in scenes), duration, time.time() - t0,
-                                  report.suspicious, report.accurate_model, double_check, animated)
+                                  report.suspicious, report.accurate_model, double_check, animated, report.edges)
     # A fresh list every scan, all ticked, so ticks from a previous movie never carry over.
     picks = SceneList(review.scene_rows(scenes), value=[s.index for s in scenes], label=SCENES_LABEL,
                       visible=bool(scenes), elem_classes="sf-scenes", padding=False)
@@ -201,6 +201,10 @@ def build_ui() -> gr.Blocks:
                     padding = gr.Slider(0, 5, value=core.DEFAULT_PADDING, step=0.5, label="Extra seconds before and after each scene")
                     merge_gap = gr.Slider(0, 60, value=core.DEFAULT_MERGE_GAP, step=1, label="Join scenes closer than (seconds)")
                     min_hits = gr.Slider(1, 5, value=2, step=1, label="Frames a scene needs to count")
+                stretch = gr.Slider(0, 60, value=core.DEFAULT_STRETCH, step=5,
+                                    label="Stretch scenes by up to (seconds)",
+                                    info="A second AI checks just before and after each scene and keeps going while "
+                                         "it still sees nudity (catches side views). 0 turns it off.")
                 double_check = gr.Checkbox(True, label="Double-check suspicious moments with the accurate detector",
                                            info="Recommended. A little slower.")
             warning = gr.HTML(review.category_warning(core.DEFAULT_CLASSES), padding=False)
@@ -226,7 +230,7 @@ def build_ui() -> gr.Blocks:
                             elem_classes="sf-boxed")
 
         scan_btn.click(do_scan, [upload, typed, animated, sensitivity, classes, sample_fps, padding, merge_gap, min_hits,
-                                 double_check], [state, summary, picks, files, result])
+                                 double_check, stretch], [state, summary, picks, files, result])
         pick_btn.click(pick_movie, [typed], [typed, upload])
         classes.change(review.category_warning, [classes], [warning])
         upload.upload(lambda: "", None, typed)  # a dropped movie replaces a chosen one

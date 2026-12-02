@@ -28,6 +28,8 @@ def main(argv=None) -> int:
     ap.add_argument("--padding", type=float, default=core.DEFAULT_PADDING)
     ap.add_argument("--merge-gap", type=float, default=core.DEFAULT_MERGE_GAP)
     ap.add_argument("--min-hits", type=int, default=2)
+    ap.add_argument("--stretch", type=float, default=core.DEFAULT_STRETCH,
+                    help="seconds a second AI may stretch each scene, each side (0 = off)")
     ap.add_argument("--include", nargs="*", default=core.DEFAULT_CLASSES, choices=list(core.ALL_CLASSES))
     ap.add_argument("--out", default=None, help="output folder (default: output/ next to this script)")
     a = ap.parse_args(argv)
@@ -45,10 +47,10 @@ def main(argv=None) -> int:
                                  classes=a.include, padding=a.padding, merge_gap=a.merge_gap,
                                  min_hits=max(a.min_hits, core.ANIMATED_MIN_HITS) if a.animated else a.min_hits,
                                  strong_single=core.ANIMATED_STRONG_SINGLE if a.animated else core.STRONG_SINGLE,
-                                 progress=progress)
+                                 progress=progress, stretch=a.stretch)
     scenes, duration = report.scenes, report.duration
     print()
-    files = core.export_lists(scenes, a.movie, out, frames=report.frames)
+    files = core.export_lists(scenes, a.movie, out, frames=report.frames, edge_scores=report.edge_scores)
     print(f"\n{len(scenes)} scene(s) flagged in {core.fmt_ts(duration)}:")
     for s in scenes:
         print(f"  Scene {s.index}: {core.fmt_ts(s.start)} to {core.fmt_ts(s.end, round_up=True)}  ({s.duration:.1f}s)  {s.label_text()}")
