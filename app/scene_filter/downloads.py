@@ -1,4 +1,4 @@
-"""Downloads a model file once, checks it loads, and keeps it. Shared by the accurate detector and the second opinion.
+"""Downloads a model file once, checks it loads, and keeps it. Used for the accurate detector.
 
 If a download fails (no internet, a blocked network), that model is skipped for the rest of the session so later
 scans don't wait on it again, and nothing half-downloaded is left behind.

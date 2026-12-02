@@ -24,18 +24,9 @@ def _badge(suspicious: int, accurate: bool, double_check: bool) -> str:
             "couldn't be downloaded. Check your internet and scan again.</span>")
 
 
-def _second_opinion_badge(double_check: bool, second_opinion: bool) -> str:
-    if not double_check:
-        return ""
-    if second_opinion:
-        return '<span class="sf-badge">&#10003; Checked by two AIs</span>'
-    return ('<span class="sf-badge sf-badge-quick">Second opinion unavailable (no internet?), so one AI '
-            "checked this. Scan again when you're online.</span>")
-
-
 def summary_html(n_scenes: int, total_s: float, duration_s: float, seconds: float, suspicious: int,
-                 accurate: bool, double_check: bool, animated: bool, second_opinion: bool = False) -> str:
-    badge = _badge(suspicious, accurate, double_check) + _second_opinion_badge(double_check, second_opinion)
+                 accurate: bool, double_check: bool, animated: bool) -> str:
+    badge = _badge(suspicious, accurate, double_check)
     scanned = f"Scanned in {seconds:.0f}s."
     if n_scenes == 0:
         hint = "If you expected some, raise the sensitivity and scan again"

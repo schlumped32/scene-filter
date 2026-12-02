@@ -99,13 +99,12 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
         path, run_dir, double_check=double_check, sample_fps=sample_fps, threshold=threshold, classes=classes, padding=padding,
         merge_gap=merge_gap, min_hits=int(min_hits),
         strong_single=core.ANIMATED_STRONG_SINGLE if animated else core.STRONG_SINGLE,
-        progress=lambda f, msg: progress(f, desc=msg), animated=animated,
+        progress=lambda f, msg: progress(f, desc=msg),
     )
     scenes, duration = report.scenes, report.duration
-    files = core.export_lists(scenes, path, run_dir, frames=report.frames, quick_scores=report.quick_scores)
+    files = core.export_lists(scenes, path, run_dir, frames=report.frames)
     summary = review.summary_html(len(scenes), sum(s.duration for s in scenes), duration, time.time() - t0,
-                                  report.suspicious, report.accurate_model, double_check, animated,
-                                  second_opinion=report.second_opinion)
+                                  report.suspicious, report.accurate_model, double_check, animated)
     # A fresh list every scan, all ticked, so ticks from a previous movie never carry over.
     picks = SceneList(review.scene_rows(scenes), value=[s.index for s in scenes], label=SCENES_LABEL,
                       visible=bool(scenes), elem_classes="sf-scenes", padding=False)
@@ -114,11 +113,19 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
     return state, summary, picks, list(files.values()), ""
 
 
+def _locked(e: PermissionError) -> str:
+    name = Path(e.filename).name if e.filename else "a file in the output folder"
+    return (f"Couldn't write {name}. If it's open in Excel or another program, close it and save again.")
+
+
 def do_export(state, picked, mode_label, mute, progress=gr.Progress()):
     if not state:
         raise gr.Error("Scan a movie first.")
     scenes = review.apply_picks(state["scenes"], picked)
-    files = core.export_lists(scenes, state["path"], state["run_dir"])
+    try:
+        files = core.export_lists(scenes, state["path"], state["run_dir"], tag="_ticked")
+    except PermissionError as e:
+        raise gr.Error(_locked(e))
     mode = MODE_LABELS[mode_label]
     chosen = [s for s in scenes if s.include]
     if mode == "none":
@@ -129,8 +136,13 @@ def do_export(state, picked, mode_label, mute, progress=gr.Progress()):
     if not chosen:
         raise gr.Error("No scenes are ticked, so there is nothing to filter.")
     dst = core.default_output_name(state["path"], mode, state["run_dir"])
-    core.render(state["path"], dst, scenes, mode=mode, mute=mute,
-                progress=lambda f, msg: progress(f, desc=msg))
+    try:
+        core.render(state["path"], dst, scenes, mode=mode, mute=mute,
+                    progress=lambda f, msg: progress(f, desc=msg))
+    except PermissionError as e:
+        raise gr.Error(_locked(e))
+    except (RuntimeError, OSError) as e:
+        raise gr.Error(f"Couldn't save the filtered movie: {e}")
     # The movie itself isn't handed to the browser: copying a multi-GB file there is slow. It's on disk.
     return list(files.values()), (
         f"Done. {len(chosen)} scene(s) filtered ({mode_label.lower()}).\n\nSaved to `{dst}`")
@@ -183,8 +195,8 @@ def build_ui() -> gr.Blocks:
                 classes = gr.CheckboxGroup(CLASS_CHOICES, value=core.DEFAULT_CLASSES, label="Look for")
                 with gr.Row():
                     sample_fps = gr.Slider(0.5, 5, value=2, step=0.5, label="Frames checked per second")
-                    padding = gr.Slider(0, 5, value=1.5, step=0.5, label="Extra seconds before and after each scene")
-                    merge_gap = gr.Slider(0, 10, value=3, step=0.5, label="Join scenes closer than (seconds)")
+                    padding = gr.Slider(0, 5, value=core.DEFAULT_PADDING, step=0.5, label="Extra seconds before and after each scene")
+                    merge_gap = gr.Slider(0, 60, value=core.DEFAULT_MERGE_GAP, step=1, label="Join scenes closer than (seconds)")
                     min_hits = gr.Slider(1, 5, value=2, step=1, label="Frames a scene needs to count")
                 double_check = gr.Checkbox(True, label="Double-check suspicious moments with the accurate detector",
                                            info="Recommended. A little slower.")
@@ -228,7 +240,7 @@ if __name__ == "__main__":
     os.chdir(OUTPUT_DIR)  # a stable working folder, whatever folder the app was started from
     ui = build_ui().queue()
     _, url, _ = ui.launch(server_name="127.0.0.1", inbrowser=True, allowed_paths=[str(OUTPUT_DIR)],
-                          prevent_thread_lock=True, **STYLE)
+                          prevent_thread_lock=True, show_error=True, **STYLE)
     url_file = os.environ.get("SCENE_FILTER_URL_FILE")  # set by the Mac app so it can reopen the page
     if url_file:
         Path(url_file).write_text(url)

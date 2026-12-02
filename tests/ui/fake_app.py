@@ -25,7 +25,7 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 (WORK / "url").unlink(missing_ok=True)
 
 sys.path.insert(0, str(APP))
-from scene_filter import core, judge  # noqa: E402
+from scene_filter import core  # noqa: E402
 
 video = WORK / "test.mp4"
 if not video.exists():
@@ -47,23 +47,23 @@ def _picture():
 
 
 def _frames():
-    """Scene 1 (10-12 s): both AIs agree, so "Sure". Scene 2 (30-31 s): only NudeNet, at 0.7, so "Less sure"."""
-    both = [core.FrameInfo(t, [{"class": "FEMALE_BREAST_EXPOSED", "score": 0.9}], nsfw=0.8, woman=0.9)
-            for t in (10, 11, 12)]
-    one = [core.FrameInfo(30 + i / 6, [{"class": "BUTTOCKS_EXPOSED", "score": 0.7}], nsfw=0.1, woman=0.9)
-           for i in range(7)]
-    return both + one
+    """Scene 1 (10-12 s): exposed buttocks, "Sure". Scene 2 (50-51 s, more than the 30 s join apart): a breast flag on
+    the same spot NudeNet also calls a man's chest, so "Less sure" (still ticked)."""
+    sure = [core.FrameInfo(t, [{"class": "BUTTOCKS_EXPOSED", "score": 0.9}]) for t in (10, 11, 12)]
+    chest = [core.FrameInfo(50 + i / 6, [{"class": "FEMALE_BREAST_EXPOSED", "score": 0.7, "box": [100, 100, 40, 40]},
+                                         {"class": "MALE_BREAST_EXPOSED", "score": 0.8, "box": [102, 98, 42, 40]}])
+             for i in range(7)]
+    return sure + chest
 
 
-def fake_detect(path, fps, threshold, classes, progress=None, keep=None, workers=None, judge_path=None,
-                clip_find=None, clip_log=None):
+def fake_detect(path, fps, threshold, classes, progress=None, keep=None, workers=None, class_slack=0.0):
     if progress:
         progress(1.0, "Quick pass finished")
     return [core.Hit(f.t, 0.9, ["FEMALE_BREAST_EXPOSED"]) for f in _frames()]
 
 
-def fake_refine(path, windows, threshold, classes=None, model_path=None, judge_path=None, clip_confirm=None,
-                refine_fps=6.0, progress=None, keep_frames_for=None):
+def fake_refine(path, windows, threshold, classes=None, model_path=None, refine_fps=6.0, progress=None,
+                keep_frames_for=None):
     frames = _frames()
     if keep_frames_for is not None:
         for f in frames:
@@ -74,7 +74,6 @@ def fake_refine(path, windows, threshold, classes=None, model_path=None, judge_p
 core.detect_hits = fake_detect
 core.refine_frames = fake_refine
 core.ensure_accurate_model = lambda progress=None: Path("stand-in-accurate-model")
-judge.ensure_clip_model = lambda progress=None: Path("stand-in-clip-model")
 
 sys.argv = [str(APP / "app.py")]
 runpy.run_path(str(APP / "app.py"), run_name="__main__")

@@ -66,9 +66,6 @@ def test_rows_carry_certainty():
     assert review.scene_rows([sc])[0]["certainty"] == "less sure"
 
 
-def test_summary_mentions_second_opinion():
-    on = review.summary_html(2, 12.0, 5534, 61, 7, accurate=True, double_check=True, animated=False,
-                             second_opinion=True)
-    off = review.summary_html(2, 12.0, 5534, 61, 7, accurate=True, double_check=True, animated=False,
-                              second_opinion=False)
-    assert "two AIs" in on and "Second opinion unavailable" in off
+def test_summary_has_no_second_opinion_badge():
+    h = review.summary_html(2, 12.0, 5534, 61, 7, accurate=True, double_check=True, animated=False)
+    assert "two AIs" not in h and "Second opinion" not in h

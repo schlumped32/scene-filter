@@ -21,7 +21,7 @@ _TEMPLATE = """
           <span class="sf-row-main">
             <span class="sf-time">${r.time}</span>
             <span class="sf-tag">${r.tag}</span>
-            ${r.certainty === 'less sure' ? `<span class="sf-unsure" title="Only one AI flagged this, or it may be a man. Still ticked: untick it if it's fine.">Less sure</span>` : ''}
+            ${r.certainty === 'less sure' ? `<span class="sf-unsure" title="This may be a man's chest. Still ticked: untick it if it's fine.">Less sure</span>` : ''}
           </span>
         </label>
         <span class="sf-conf"><b>${r.confidence}%</b><span class="sf-meter"><i style="width:${r.confidence}%"></i></span></span>

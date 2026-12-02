@@ -37,7 +37,7 @@ async function run(browser, url, video, scheme, width) {
   await page.getByRole('button', { name: 'Scan movie' }).click();
   await page.locator('.sf-count').filter({ hasText: '2' }).waitFor({ timeout: 60000 });
   if (!(await page.getByText('Double-checked with the accurate detector').isVisible())) throw new Error('badge missing');
-  if (!(await page.getByText('Checked by two AIs').isVisible())) throw new Error('second-opinion badge missing');
+  if (await page.getByText(/two AIs|Second opinion/).count()) throw new Error('second-opinion badge still shown');
   if ((await page.locator('.sf-list .sf-unsure').count()) !== 1) throw new Error('expected exactly one Less sure scene');
   const ticked = await page.locator('.sf-list input[type="checkbox"]').evaluateAll(els => els.map(e => e.checked));
   if (ticked.join() !== 'true,true') throw new Error(`less-sure scene should start ticked, got ${ticked}`);
@@ -51,7 +51,7 @@ async function run(browser, url, video, scheme, width) {
   await light.first().waitFor({ state: 'hidden', timeout: 5000 });
   if (await page.getByText('Show unblurred preview images').count()) throw new Error('old unblurred setting still there');
   if (await page.getByText('Previews', { exact: true }).count()) throw new Error('old previews strip still there');
-  await page.locator('.sf-list').getByText(/Exposed buttocks/).click();   // untick the second scene
+  await page.locator('.sf-list').getByText(/Exposed breast/).click();   // untick the second scene
   await page.getByText('Black screen', { exact: true }).click();
   await page.getByRole('button', { name: 'Save filtered movie' }).click();
   await page.getByText(/Done\. 1 scene\(s\) filtered/).waitFor({ timeout: 60000 });

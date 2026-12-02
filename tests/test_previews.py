@@ -87,15 +87,20 @@ def test_details_csv_has_every_label(tmp_path):
     scenes[0].certainty = "less sure"
     scenes[0].thumbnail = "/secret/scene_001.jpg"
     frames = [core.FrameInfo(10.0, [{"class": "FEMALE_BREAST_EXPOSED", "score": 0.81},
-                                    {"class": "FACE_MALE", "score": 0.66}], nsfw=0.42, woman=0.12),
-              core.FrameInfo(40.0, [], nsfw=0.05, woman=0.5)]
+                                    {"class": "FACE_MALE", "score": 0.66}]),
+              core.FrameInfo(40.0, [])]
     path = core.export_lists(scenes, "movie.mp4", tmp_path, frames=frames)["details"]
     rows = list(csv.DictReader(open(path, encoding="utf-8")))
     assert [r["scene"] for r in rows] == ["1", ""]
     assert rows[0]["nudenet"] == "FEMALE_BREAST_EXPOSED:0.81" and rows[0]["faces"] == "FACE_MALE:0.66"
-    assert rows[0]["explicit_score"] == "0.42" and rows[0]["woman_score"] == "0.12"
-    assert rows[0]["certainty"] == "less sure"
+    assert rows[0]["certainty"] == "less sure" and "explicit_score" not in rows[0]
     assert "secret" not in open(path, encoding="utf-8").read()
+
+
+def test_ticked_lists_use_their_own_names(tmp_path):
+    scenes, _ = _scene_and_hits()
+    files = core.export_lists(scenes, "movie.mp4", tmp_path, tag="_ticked")
+    assert Path(files["csv"]).name == "movie_ticked_scenes.csv" and Path(files["edl"]).name == "movie.edl"
 
 
 def test_scenes_csv_columns_line_up(tmp_path):
@@ -104,12 +109,3 @@ def test_scenes_csv_columns_line_up(tmp_path):
     scenes, _ = _scene_and_hits()
     rows = list(csv.reader(open(core.export_lists(scenes, "movie.mp4", tmp_path)["csv"], encoding="utf-8")))
     assert rows[0][-1] == "certainty" and len(rows[0]) == len(rows[1]) and rows[1][-1] == "sure"
-
-
-def test_details_csv_includes_quick_pass_scores(tmp_path):
-    import csv
-
-    scenes, _ = _scene_and_hits()
-    path = core.export_lists(scenes, "movie.mp4", tmp_path, frames=[], quick_scores=[(4.0, 0.33), (6.0, 0.12)])["details"]
-    rows = list(csv.DictReader(open(path, encoding="utf-8")))
-    assert [(r["pass"], r["seconds"], r["explicit_score"]) for r in rows] == [("quick", "4.0", "0.33"), ("quick", "6.0", "0.12")]
