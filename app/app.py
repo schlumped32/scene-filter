@@ -12,6 +12,7 @@ from pathlib import Path
 
 import gradio as gr
 
+import feedback
 import review
 import theme
 from scene_list import SceneList
@@ -101,16 +102,125 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
         strong_single=core.ANIMATED_STRONG_SINGLE if animated else core.STRONG_SINGLE,
         progress=lambda f, msg: progress(f, desc=msg),
     )
-    scenes, duration = report.scenes, report.duration
-    files = core.export_lists(scenes, path, run_dir, frames=report.frames)
-    summary = review.summary_html(len(scenes), sum(s.duration for s in scenes), duration, time.time() - t0,
+    found, duration = report.scenes, report.duration
+    files = core.export_lists(found, path, run_dir, frames=report.frames)
+    summary = review.summary_html(len(found), sum(s.duration for s in found), duration, time.time() - t0,
                                   report.suspicious, report.accurate_model, double_check, animated)
-    # A fresh list every scan, all ticked, so ticks from a previous movie never carry over.
-    picks = SceneList(review.scene_rows(scenes), value=[s.index for s in scenes], label=SCENES_LABEL,
-                      visible=bool(scenes), elem_classes="sf-scenes", padding=False)
-    state = {"path": path, "run_dir": str(run_dir), "scenes": scenes}
+    # The owner's own notes for this movie (added scenes, wrong marks) come back on every scan of it.
+    notes = feedback.load_notes(path, OUTPUT_DIR)
+    scenes, wrong = feedback.apply_notes(found, notes, duration)
+    state = {"path": path, "run_dir": str(run_dir), "scenes": scenes, "wrong": wrong, "notes": notes,
+             "frames": report.frames, "duration": duration}
+    if notes.added or notes.wrong:
+        _write_feedback(state)
+    # A fresh list every scan: ticks from a previous movie never carry over; scenes marked wrong start unticked.
+    picks = _scene_list(state, [s.index for s in scenes if s.include])
     # The result line is cleared so the last save message can't be mistaken for this movie's.
-    return state, summary, picks, list(files.values()), ""
+    return state, summary, picks, _files(state, files), "", gr.update(visible=True)
+
+
+def _scene_list(state, ticked: list[int]) -> SceneList:
+    return SceneList(review.scene_rows(state["scenes"], state["wrong"]), value=ticked, label=SCENES_LABEL,
+                     visible=bool(state["scenes"]), elem_classes="sf-scenes", padding=False,
+                     wrong_choices=feedback.WRONG, detail_choices=feedback.DETAILS)
+
+
+def _feedback_path(state) -> Path:
+    return Path(state["run_dir"]) / f"{Path(state['path']).stem}_feedback.csv"
+
+
+def _write_feedback(state) -> None:
+    """Remember the notes for this movie and rewrite its feedback file (the one to send back for tuning)."""
+    feedback.save_notes(feedback.record(state["notes"], state["scenes"], state["wrong"]), OUTPUT_DIR)
+    Path(state["run_dir"]).mkdir(parents=True, exist_ok=True)
+    try:
+        feedback.write_feedback(_feedback_path(state), state["scenes"], state["wrong"], state.get("frames", []))
+    except PermissionError as e:
+        raise gr.Error(_locked(e))
+
+
+def _files(state, files: dict | None = None) -> list[str]:
+    """The download list: the scan's lists plus the feedback file once there is one."""
+    paths = list((files or {}).values()) or [str(p) for p in sorted(Path(state["run_dir"]).glob("*"))
+                                              if p.is_file() and p.suffix in (".csv", ".json", ".txt", ".edl")]
+    fb = _feedback_path(state)
+    if fb.exists() and str(fb) not in paths:
+        paths.append(str(fb))
+    return paths
+
+
+def _changed(state, ticked_scenes: set[int], wrong_by_scene: dict[int, dict]):
+    """After an add, remove or mark: renumber, keep each scene's tick and wrong mark (by the scene itself, not its
+    old number), save the notes and feedback file, and redraw the list."""
+    state["scenes"] = feedback.renumber(state["scenes"])
+    state["wrong"] = {s.index: wrong_by_scene[id(s)] for s in state["scenes"] if id(s) in wrong_by_scene}
+    ticked = [s.index for s in state["scenes"] if id(s) in ticked_scenes]
+    _write_feedback(state)
+    return state, _scene_list(state, ticked), _files(state), ""
+
+
+def _ticked_ids(state, picked) -> set[int]:
+    chosen = {int(p) for p in picked or []}
+    return {id(s) for s in state["scenes"] if s.index in chosen}
+
+
+def _wrong_by_id(state) -> dict[int, dict]:
+    return {id(s): state["wrong"][s.index] for s in state["scenes"] if s.index in state["wrong"]}
+
+
+def _need_scan(state):
+    if not state:
+        raise gr.Error("Scan a movie first.")
+
+
+def do_add(state, picked, start, end, missed, detail, note):
+    _need_scan(state)
+    try:
+        scene = feedback.added_scene(start, end, missed, detail, note, state.get("duration", 0.0))
+    except ValueError as e:
+        raise gr.Error(str(e))
+    ticked = _ticked_ids(state, picked) | {id(scene)}
+    state["scenes"].append(scene)
+    return _changed(state, ticked, _wrong_by_id(state))
+
+
+def _event_index(evt: gr.EventData) -> int:
+    data = getattr(evt, "_data", None) or {}
+    try:
+        return int(data.get("index"))
+    except (TypeError, ValueError):
+        raise gr.Error("Couldn't tell which scene that was. Try again.")
+
+
+def do_remove(state, picked, evt: gr.EventData):
+    _need_scan(state)
+    i = _event_index(evt)
+    ticked, wrong = _ticked_ids(state, picked), _wrong_by_id(state)
+    state["scenes"] = [s for s in state["scenes"] if not (s.index == i and s.added)]   # only your own scenes
+    return _changed(state, ticked, wrong)
+
+
+def do_wrong(state, picked, evt: gr.EventData):
+    _need_scan(state)
+    i = _event_index(evt)
+    data = evt._data or {}
+    scene = next((s for s in state["scenes"] if s.index == i and not s.added), None)
+    if scene is None:
+        raise gr.Error("Couldn't tell which scene that was. Try again.")
+    kind = data.get("kind") if data.get("kind") in feedback.WRONG else feedback.WRONG[0]
+    detail = data.get("detail") if data.get("detail") in feedback.DETAILS else ""
+    state["wrong"][i] = {"kind": kind, "detail": detail, "note": str(data.get("note") or "").strip()[:500]}
+    scene.include = False
+    return _changed(state, _ticked_ids(state, picked) - {id(scene)}, _wrong_by_id(state))
+
+
+def do_unwrong(state, picked, evt: gr.EventData):
+    _need_scan(state)
+    i = _event_index(evt)
+    state["wrong"].pop(i, None)
+    scene = next((s for s in state["scenes"] if s.index == i), None)
+    ticked = _ticked_ids(state, picked) | ({id(scene)} if scene else set())
+    return _changed(state, ticked, _wrong_by_id(state))
 
 
 def _locked(e: PermissionError) -> str:
@@ -126,6 +236,9 @@ def do_export(state, picked, mode_label, mute, progress=gr.Progress()):
         files = core.export_lists(scenes, state["path"], state["run_dir"], tag="_ticked")
     except PermissionError as e:
         raise gr.Error(_locked(e))
+    if "notes" in state:
+        _write_feedback(state)
+        files["feedback"] = str(_feedback_path(state))
     mode = MODE_LABELS[mode_label]
     chosen = [s for s in scenes if s.include]
     if mode == "none":
@@ -211,6 +324,17 @@ def build_ui() -> gr.Blocks:
             summary = gr.HTML('<div class="sf-summary"><span class="sf-meta">Scan a movie to see what it '
                               "finds here.</span></div>", padding=False)
             picks = SceneList(label=SCENES_LABEL, visible=False, elem_classes="sf-scenes", padding=False)
+            with gr.Column(visible=False, elem_classes="sf-add") as add_box:
+                gr.HTML('<div class="sf-add-title">Add a scene the scan missed</div>', padding=False)
+                with gr.Row(equal_height=True):
+                    add_start = gr.Textbox(label="Start", placeholder="1:40:27", min_width=120)
+                    add_end = gr.Textbox(label="End", placeholder="1:40:29", min_width=120)
+                    add_missed = gr.Dropdown(CLASS_CHOICES, value=None, label="What was missed?", min_width=180)
+                    add_detail = gr.Dropdown(feedback.DETAILS, value=None, label="More detail (optional)",
+                                             min_width=180)
+                with gr.Row(equal_height=False, elem_classes="sf-add-last"):
+                    add_note = gr.Textbox(label="Note (optional)", max_length=500, scale=4)
+                    add_btn = gr.Button("Add scene", scale=1, elem_classes="sf-add-btn")
 
         with gr.Column(elem_classes="sf-card"):
             _step("Save")
@@ -226,7 +350,13 @@ def build_ui() -> gr.Blocks:
                             elem_classes="sf-boxed")
 
         scan_btn.click(do_scan, [upload, typed, animated, sensitivity, classes, sample_fps, padding, merge_gap, min_hits,
-                                 double_check], [state, summary, picks, files, result])
+                                 double_check], [state, summary, picks, files, result, add_box])
+        add_btn.click(do_add, [state, picks, add_start, add_end, add_missed, add_detail, add_note],
+                      [state, picks, files, result]).success(
+            lambda: ("", "", None, ""), None, [add_start, add_end, add_detail, add_note])
+        picks.remove(do_remove, [state, picks], [state, picks, files, result])
+        picks.wrong(do_wrong, [state, picks], [state, picks, files, result])
+        picks.unwrong(do_unwrong, [state, picks], [state, picks, files, result])
         pick_btn.click(pick_movie, [typed], [typed, upload])
         classes.change(review.category_warning, [classes], [warning])
         upload.upload(lambda: "", None, typed)  # a dropped movie replaces a chosen one

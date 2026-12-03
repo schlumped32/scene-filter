@@ -43,9 +43,9 @@ def parse_time(text: str) -> float:
 
 def added_scene(start_text: str, end_text: str, missed: str, detail: str, note: str, duration: float) -> Scene:
     """A scene the owner typed in: exactly the times given (no padding), ticked."""
+    start, end = parse_time(start_text), parse_time(end_text)   # a typo in a time is reported first
     if not missed:
         raise ValueError("Pick what was missed.")
-    start, end = parse_time(start_text), parse_time(end_text)
     if end <= start:
         raise ValueError("The end time must be after the start time.")
     if duration > 0 and end > duration:

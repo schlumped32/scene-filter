@@ -55,9 +55,10 @@ from gradio.events import Dependency
 
 class SceneList(gr.HTML):
     def __init__(self, rows: list[dict] | None = None, *, value: list[int] | None = None, label: str | None = None,
-                 **kwargs):
+                 wrong_choices: list[str] | None = None, detail_choices: list[str] | None = None, **kwargs):
         super().__init__(value=value or [], html_template=_TEMPLATE, css_template=_CSS, js_on_load=_JS,
-                         rows=rows or [], label=label, **kwargs)
+                         rows=rows or [], label=label, wrong_choices=wrong_choices or [],
+                         detail_choices=detail_choices or [], **kwargs)
 
     def api_info(self):
         return {"items": {"type": "integer"}, "title": "Ticked scenes", "type": "array"}

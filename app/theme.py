@@ -139,6 +139,10 @@ CSS = (
     "--sf-mono: " + ", ".join(MONO) + ";}"
     ".dark, .dark .gradio-container {" + _vars(DARK, _DARK_SOFT) + "}"
     + """
+.sf-add { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--sf-border); gap: 8px; }
+.sf-add-title { font-size: 14px; font-weight: 700; color: var(--sf-text); }
+.sf-add-last { align-items: flex-end; }
+.sf-add-btn { flex-grow: 0 !important; align-self: flex-end; }
 /* Gradio paints the page from the computer's light/dark setting; follow the theme instead, so the switch
    recolors the whole page. --body-background-fill flips with Gradio's .dark class. */
 body { background: var(--body-background-fill) !important; }

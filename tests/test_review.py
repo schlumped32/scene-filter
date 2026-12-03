@@ -30,7 +30,17 @@ def test_apply_picks_only_current_scenes():
 def test_scene_rows_for_the_scene_list():
     rows = review.scene_rows([s(1, 3422.0, 3429.4, ["FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED"], 0.884)])
     assert rows == [{"index": 1, "time": "00:57:02 – 00:57:10", "tag": "Exposed breast, Exposed buttocks",
-                     "confidence": 88, "certainty": "sure", "thumb": None, "thumb_light": None}]
+                     "confidence": 88, "certainty": "sure", "added": False, "wrong": None, "thumb": None,
+                     "thumb_light": None}]
+
+
+def test_rows_for_your_scenes_and_wrong_marks():
+    import feedback
+    mine = feedback.added_scene("0:50", "0:52", "BUTTOCKS_EXPOSED", "", "", 200)
+    mine.index = 2
+    rows = review.scene_rows([s(1, 10, 14, ["FEMALE_BREAST_EXPOSED"], .9), mine], {1: {"kind": "A man"}})
+    assert (rows[0]["wrong"], rows[0]["confidence"]) == ("A man", 90)
+    assert (rows[1]["added"], rows[1]["confidence"], rows[1]["tag"]) == (True, None, "Added by you · Exposed buttocks")
 
 
 def test_file_url_quotes_spaces_and_accents():

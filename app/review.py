@@ -39,11 +39,15 @@ def summary_html(n_scenes: int, total_s: float, duration_s: float, seconds: floa
             f"Untick any scene you want left alone. Times include a little padding before and after.</span></div>")
 
 
-def scene_rows(scenes: list[Scene]) -> list[dict]:
-    """What each row of the scene list shows: its time range, a tag naming what was detected, and confidence."""
+def scene_rows(scenes: list[Scene], wrong: dict[int, dict] | None = None) -> list[dict]:
+    """What each row of the scene list shows: its time range, a tag naming what was detected, and confidence.
+    Scenes you added have no confidence or preview; scenes you marked wrong show your reason."""
+    wrong = wrong or {}
     return [{"index": s.index, "time": f"{fmt_ts(s.start)} – {fmt_ts(s.end, round_up=True)}",
-             "tag": s.label_text(), "confidence": round(s.peak_score * 100), "certainty": s.certainty,
-             **_previews(s)} for s in scenes]
+             "tag": s.label_text(), "confidence": None if s.added else round(s.peak_score * 100),
+             "certainty": s.certainty, "added": s.added,
+             "wrong": wrong[s.index]["kind"] if s.index in wrong and not s.added else None,
+             **(_previews(s) if not s.added else {"thumb": None, "thumb_light": None})} for s in scenes]
 
 
 def category_warning(classes: list[str]) -> str:

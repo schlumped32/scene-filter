@@ -34,6 +34,8 @@ def test_added_scene_checks():
         feedback.added_scene("1:00", "2:30", "FEMALE_BREAST_EXPOSED", "", "", 120)
     with pytest.raises(ValueError, match="what was missed"):
         feedback.added_scene("1:00", "1:10", "", "", "", 120)
+    with pytest.raises(ValueError, match="Use 1:40:27"):   # a time typo is named before a missing choice
+        feedback.added_scene("1:4O", "1:50", "", "", "", 120)
     s = feedback.added_scene("1:40:27", "1:40:29", "FEMALE_BREAST_EXPOSED", "Side view", "dim", 9000)
     assert s.added and s.include and s.labels == ["FEMALE_BREAST_EXPOSED"] and s.start == 6027 and s.end == 6029
     assert (s.detail, s.note) == ("Side view", "dim")

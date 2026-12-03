@@ -51,6 +51,36 @@ async function run(browser, url, video, scheme, width) {
   await light.first().waitFor({ state: 'hidden', timeout: 5000 });
   if (await page.getByText('Show unblurred preview images').count()) throw new Error('old unblurred setting still there');
   if (await page.getByText('Previews', { exact: true }).count()) throw new Error('old previews strip still there');
+  // Add a scene the scan missed; a typo gets a plain message first.
+  const rows = () => page.locator('.sf-list .sf-item');
+  await page.getByLabel('Start').fill('0:4O');
+  await page.getByLabel('End').fill('0:44');
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  await page.getByText(/Use 1:40:27/).first().waitFor({ timeout: 10000 });
+  await page.getByLabel('Start').fill('0:40');
+  await page.getByLabel('What was missed?').click();
+  await page.getByRole('option', { name: 'Exposed buttocks' }).click();
+  await page.getByLabel('More detail (optional)').click();
+  await page.getByRole('option', { name: 'Side view' }).click();
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  const mine = page.locator('.sf-list .sf-item').filter({ hasText: 'Added by you · Exposed buttocks' });
+  await mine.waitFor({ timeout: 10000 });
+  if ((await rows().count()) !== 3) throw new Error('added scene missing from the list');
+  if (!(await mine.locator('input[type="checkbox"]').isChecked())) throw new Error('added scene not ticked');
+  // Mark the first flagged scene wrong: it unticks and says why; Undo ticks it again.
+  const first = rows().first();
+  await first.getByRole('button', { name: 'Wrong?' }).click();
+  await first.locator('[data-field="kind"]').selectOption('No nudity');
+  await first.getByRole('button', { name: 'Mark wrong' }).click();
+  await page.locator('.sf-wrong-tag').filter({ hasText: 'Wrong: No nudity' }).waitFor({ timeout: 10000 });
+  if (await rows().first().locator('input[type="checkbox"]').isChecked()) throw new Error('wrong scene still ticked');
+  await rows().first().getByRole('button', { name: 'Undo' }).click();
+  await page.locator('.sf-wrong-tag').waitFor({ state: 'detached', timeout: 10000 });
+  if (!(await rows().first().locator('input[type="checkbox"]').isChecked())) throw new Error('Undo did not re-tick');
+  // Remove the added scene again.
+  await mine.getByRole('button', { name: 'Remove this scene' }).click();
+  await mine.waitFor({ state: 'detached', timeout: 10000 });
+  if ((await rows().count()) !== 2) throw new Error('removed scene still listed');
   await page.locator('.sf-list').getByText(/Exposed breast/).click();   // untick the second scene
   await page.getByText('Black screen', { exact: true }).click();
   await page.getByRole('button', { name: 'Save filtered movie' }).click();

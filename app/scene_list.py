@@ -21,12 +21,28 @@ _TEMPLATE = """
           <span class="sf-row-main">
             <span class="sf-time">${r.time}</span>
             <span class="sf-tag">${r.tag}</span>
-            ${r.certainty === 'less sure' ? `<span class="sf-unsure" title="This may be a man's chest. Still ticked: untick it if it's fine.">Less sure</span>` : ''}
+            ${r.certainty === 'less sure' && !r.wrong ? `<span class="sf-unsure" title="This may be a man's chest. Still ticked: untick it if it's fine.">Less sure</span>` : ''}
+            ${r.wrong ? `<span class="sf-wrong-tag">Wrong: ${r.wrong}</span>` : ''}
           </span>
         </label>
-        <span class="sf-conf"><b>${r.confidence}%</b><span class="sf-meter"><i style="width:${r.confidence}%"></i></span></span>
+        ${r.confidence !== null && r.confidence !== undefined ? `<span class="sf-conf"><b>${r.confidence}%</b><span class="sf-meter"><i style="width:${r.confidence}%"></i></span></span>` : ''}
         ${r.thumb_light ? `<button type="button" class="sf-closer" data-closer="${r.index}">Look closer</button>` : ''}
+        ${r.added ? `<button type="button" class="sf-closer sf-remove" data-remove="${r.index}" aria-label="Remove this scene" title="Remove this scene">&#10005;</button>`
+          : r.wrong ? `<button type="button" class="sf-closer" data-unwrong="${r.index}">Undo</button>`
+          : `<button type="button" class="sf-closer" data-wrong="${r.index}">Wrong?</button>`}
       </div>
+      ${!r.added && !r.wrong ? `
+        <div class="sf-wrong-form" data-wrong-form="${r.index}" hidden>
+          <label>Why is it wrong?
+            <select data-field="kind">${(wrong_choices || []).map(c => `<option>${c}</option>`).join('')}</select></label>
+          <label>More detail
+            <select data-field="detail"><option value=""></option>${(detail_choices || []).map(c => `<option>${c}</option>`).join('')}</select></label>
+          <label>Note (optional)<input type="text" data-field="note" maxlength="500"></label>
+          <span class="sf-wrong-actions">
+            <button type="button" class="sf-closer" data-mark="${r.index}">Mark wrong</button>
+            <button type="button" class="sf-closer" data-cancel="${r.index}">Cancel</button>
+          </span>
+        </div>` : ''}
       ${r.thumb_light ? `
         <div class="sf-view" data-view="${r.index}" hidden>
           <img src="${r.thumb_light}" alt="Lightly blurred preview of this scene">
@@ -65,6 +81,16 @@ _CSS = """
 .sf-view { display: grid; justify-items: start; gap: 8px; padding: 10px 12px 12px; margin-left: 30px;
   border-radius: 11px; background: var(--sf-row); }
 .sf-view[hidden] { display: none; }
+.sf-wrong-tag { font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 99px; color: var(--sf-muted);
+  border: 1.5px solid var(--sf-border); }
+.sf-remove { padding: 6px 10px; }
+.sf-wrong-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding: 10px 12px 12px;
+  margin-left: 30px; border-radius: 11px; background: var(--sf-row); font-size: 12.5px; color: var(--sf-text); }
+.sf-wrong-form[hidden] { display: none; }
+.sf-wrong-form label { display: grid; gap: 4px; }
+.sf-wrong-form select, .sf-wrong-form input { font: inherit; padding: 5px 8px; border-radius: 8px; min-width: 0;
+  border: 1px solid var(--sf-border); background: var(--sf-card); color: var(--sf-text); max-width: 100%; }
+.sf-wrong-actions { display: flex; gap: 8px; }
 .sf-view img { width: min(320px, 100%); aspect-ratio: 1; border-radius: 10px; object-fit: cover; }
 """
 
@@ -79,6 +105,20 @@ const show = (id, on) => {
   if (btn) btn.hidden = on;
 };
 element.addEventListener('click', (e) => {
+  const act = (name) => e.target.closest(`[data-${name}]`);
+  const form = (id) => element.querySelector(`[data-wrong-form="${id}"]`);
+  let b;
+  if ((b = act('remove'))) { e.preventDefault(); trigger('remove', { index: Number(b.dataset.remove) }); return; }
+  if ((b = act('unwrong'))) { e.preventDefault(); trigger('unwrong', { index: Number(b.dataset.unwrong) }); return; }
+  if ((b = act('wrong'))) { e.preventDefault(); const f = form(b.dataset.wrong); if (f) f.hidden = !f.hidden; return; }
+  if ((b = act('cancel'))) { e.preventDefault(); const f = form(b.dataset.cancel); if (f) f.hidden = true; return; }
+  if ((b = act('mark'))) {
+    e.preventDefault();
+    const f = form(b.dataset.mark);
+    const val = (k) => f.querySelector(`[data-field="${k}"]`).value;
+    trigger('wrong', { index: Number(b.dataset.mark), kind: val('kind'), detail: val('detail'), note: val('note') });
+    return;
+  }
   const closer = e.target.closest('[data-closer]');
   const blur = e.target.closest('[data-blur]');
   if (!closer && !blur) return;
@@ -106,9 +146,10 @@ sync();
 
 class SceneList(gr.HTML):
     def __init__(self, rows: list[dict] | None = None, *, value: list[int] | None = None, label: str | None = None,
-                 **kwargs):
+                 wrong_choices: list[str] | None = None, detail_choices: list[str] | None = None, **kwargs):
         super().__init__(value=value or [], html_template=_TEMPLATE, css_template=_CSS, js_on_load=_JS,
-                         rows=rows or [], label=label, **kwargs)
+                         rows=rows or [], label=label, wrong_choices=wrong_choices or [],
+                         detail_choices=detail_choices or [], **kwargs)
 
     def api_info(self):
         return {"items": {"type": "integer"}, "title": "Ticked scenes", "type": "array"}
