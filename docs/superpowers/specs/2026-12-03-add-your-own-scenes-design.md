@@ -12,11 +12,21 @@ themselves by typing its times, without leaving the app.
   Save like any other scene, with the same blur / black screen / cut choice as the rest (owner's choice).
 - Added scenes are remembered per movie: a rescan (say, at another sensitivity) keeps them.
 - They go into the saved lists and the Kodi `.edl`, marked as added by you.
+- **Say why (owner's request, so the notes can tune the app):** each added scene has a "What was missed?" choice
+  of five (Side view, Far away / small in the frame, Dark scene, Very brief, Partly covered) plus a more detailed
+  reason in the owner's words.
+- **"Wrong?" on flagged scenes (owner approved):** each flagged scene can be marked wrong: No nudity, A man,
+  Artwork / statue, Other, plus the same detailed reason. Marking a scene wrong also unticks it. Replaces the
+  "Correct?" column the owner has been adding in Excel.
+- **One feedback file per movie** (`<movie>_feedback.csv`, text only) holds every added and wrong-marked scene with
+  its times, choice and reason, plus the detector's scores within a few seconds of each, as numbers. The owner
+  sends this one file after a test.
 
 ## Non-goals / anti-goals
 - No built-in video player: the app never shows a clear picture. The owner finds times in their own player.
 - No per-scene treatment (blur one, cut another).
 - No bulk paste box (approach B, declined).
+- No pictures in the feedback file, ever.
 
 ## Approaches
 - **A. One "Add a scene" row (picked):** one scene at a time, typos caught on the spot, each removable.
@@ -31,3 +41,6 @@ themselves by typing its times, without leaving the app.
   saving, so nothing is filtered twice.
 - Remembered in a small file per movie in the output folder (keyed by the movie's full path), text only.
 - Added scenes have no preview picture and no confidence bar; the detail log is unchanged.
+- The detailed reason is optional, so a quick test isn't slowed down; the choice is required.
+- Wrong-marks and reasons are remembered per movie like added scenes, so a rescan keeps them (matched by times).
+- The feedback file is written whenever something is added or marked, not only on Save.
