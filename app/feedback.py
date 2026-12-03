@@ -94,6 +94,8 @@ def apply_notes(scenes: list[Scene], notes: Notes, duration: float) -> tuple[lis
     same one if its middle falls in a saved wrong range) and unticked. Returns the scenes and {index: wrong mark}."""
     mine = []
     for a in notes.added:
+        if a.get("missed") not in ALL_CLASSES:   # hand-edited or damaged: skipped (it would be shown on screen)
+            continue
         try:
             mine.append(Scene(index=0, start=float(a["start"]), end=float(a["end"]), first_seen=float(a["start"]),
                               last_seen=float(a["end"]), peak_score=0.0, hits=0, labels=[a.get("missed", "")],
@@ -108,6 +110,8 @@ def apply_notes(scenes: list[Scene], notes: Notes, duration: float) -> tuple[lis
             continue
         mid = (s.start + s.end) / 2
         for w in notes.wrong:
+            if w.get("kind") not in WRONG:
+                continue
             try:
                 if float(w["start"]) <= mid <= float(w["end"]):
                     wrong[s.index] = {k: w.get(k, "") for k in ("kind", "detail", "note")}
@@ -118,12 +122,23 @@ def apply_notes(scenes: list[Scene], notes: Notes, duration: float) -> tuple[lis
     return scenes, wrong
 
 
+def _matches(s: Scene, w: dict) -> bool:
+    try:
+        return float(w["start"]) <= (s.start + s.end) / 2 <= float(w["end"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def record(notes: Notes, scenes: list[Scene], wrong: dict[int, dict]) -> Notes:
-    """The notes as they stand on screen now."""
+    """The notes as they stand on screen now. Wrong marks for scenes this scan didn't find (a rescan at a lower
+    sensitivity, say) are kept, so they come back when the scene does."""
+    found = [s for s in scenes if not s.added]
+    unseen = [w for w in notes.wrong if not any(_matches(s, w) for s in found)]
     notes.added = [{"start": s.start, "end": s.end, "missed": s.missed, "detail": s.detail, "note": s.note}
                    for s in scenes if s.added]
-    notes.wrong = [{"start": s.start, "end": s.end, **{k: wrong[s.index].get(k, "") for k in ("kind", "detail", "note")}}
-                   for s in scenes if s.index in wrong and not s.added]
+    notes.wrong = unseen + [{"start": s.start, "end": s.end,
+                             **{k: wrong[s.index].get(k, "") for k in ("kind", "detail", "note")}}
+                            for s in found if s.index in wrong]
     return notes
 
 

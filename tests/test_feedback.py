@@ -87,3 +87,19 @@ def test_feedback_file_rows(tmp_path):
     assert rows[1]["what"] == "Exposed breast" and rows[1]["detail"] == "Side view"
     assert "FEMALE_BREAST_EXPOSED:0.61" in rows[1]["nearby_scores"] and "FACE_" not in rows[1]["nearby_scores"]
     assert "BUTTOCKS" not in rows[1]["nearby_scores"]
+
+
+def test_record_keeps_wrong_marks_this_scan_did_not_find():
+    notes = feedback.Notes("/m/a.mp4", [], [{"start": 99.0, "end": 111.0, "kind": "A man", "detail": "", "note": ""}])
+    n = feedback.record(notes, [_scene(10, 20)], {})          # a rescan that didn't find the 1:40 scene
+    assert n.wrong == [{"start": 99.0, "end": 111.0, "kind": "A man", "detail": "", "note": ""}]
+    n = feedback.record(n, [_scene(100, 110)], {})            # found again, and the owner pressed Undo
+    assert n.wrong == []
+
+
+def test_hand_edited_notes_with_unknown_values_are_skipped():
+    notes = feedback.Notes("/m/a.mp4",
+                           [{"start": 50.0, "end": 52.0, "missed": "<img src=x onerror=alert(1)>", "detail": "", "note": ""}],
+                           [{"start": 9.0, "end": 21.0, "kind": "<b>x</b>", "detail": "", "note": ""}])
+    scenes, wrong = feedback.apply_notes([_scene(10, 20)], notes, 200)
+    assert len(scenes) == 1 and wrong == {}

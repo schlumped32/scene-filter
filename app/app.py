@@ -111,12 +111,11 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
     scenes, wrong = feedback.apply_notes(found, notes, duration)
     state = {"path": path, "run_dir": str(run_dir), "scenes": scenes, "wrong": wrong, "notes": notes,
              "frames": report.frames, "duration": duration}
-    if notes.added or notes.wrong:
-        _write_feedback(state)
+    warning = _write_feedback(state) if notes.added or notes.wrong else ""
     # A fresh list every scan: ticks from a previous movie never carry over; scenes marked wrong start unticked.
     picks = _scene_list(state, [s.index for s in scenes if s.include])
     # The result line is cleared so the last save message can't be mistaken for this movie's.
-    return state, summary, picks, _files(state, files), "", gr.update(visible=True)
+    return state, summary, picks, _files(state, files), warning, gr.update(visible=True)
 
 
 def _scene_list(state, ticked: list[int]) -> SceneList:
@@ -129,14 +128,19 @@ def _feedback_path(state) -> Path:
     return Path(state["run_dir"]) / f"{Path(state['path']).stem}_feedback.csv"
 
 
-def _write_feedback(state) -> None:
-    """Remember the notes for this movie and rewrite its feedback file (the one to send back for tuning)."""
-    feedback.save_notes(feedback.record(state["notes"], state["scenes"], state["wrong"]), OUTPUT_DIR)
-    Path(state["run_dir"]).mkdir(parents=True, exist_ok=True)
+def _write_feedback(state) -> str:
+    """Remember the notes for this movie and rewrite its feedback file (the one to send back for tuning).
+    Never raises: a locked file (open in Excel) only gives a warning to show, so the list on screen and what will
+    be filtered never fall out of step. Returns the warning, or ""."""
     try:
+        feedback.save_notes(feedback.record(state["notes"], state["scenes"], state["wrong"]), OUTPUT_DIR)
+        Path(state["run_dir"]).mkdir(parents=True, exist_ok=True)
         feedback.write_feedback(_feedback_path(state), state["scenes"], state["wrong"], state.get("frames", []))
     except PermissionError as e:
-        raise gr.Error(_locked(e))
+        return "Your change is on screen, but " + _locked(e)[0].lower() + _locked(e)[1:]
+    except OSError as e:
+        return f"Your change is on screen, but the feedback file couldn't be saved: {e}"
+    return ""
 
 
 def _files(state, files: dict | None = None) -> list[str]:
@@ -155,8 +159,8 @@ def _changed(state, ticked_scenes: set[int], wrong_by_scene: dict[int, dict]):
     state["scenes"] = feedback.renumber(state["scenes"])
     state["wrong"] = {s.index: wrong_by_scene[id(s)] for s in state["scenes"] if id(s) in wrong_by_scene}
     ticked = [s.index for s in state["scenes"] if id(s) in ticked_scenes]
-    _write_feedback(state)
-    return state, _scene_list(state, ticked), _files(state), ""
+    warning = _write_feedback(state)
+    return state, _scene_list(state, ticked), _files(state), warning
 
 
 def _ticked_ids(state, picked) -> set[int]:
@@ -184,29 +188,39 @@ def do_add(state, picked, start, end, missed, detail, note):
     return _changed(state, ticked, _wrong_by_id(state))
 
 
-def _event_index(evt: gr.EventData) -> int:
+def _event_scene(state, evt: gr.EventData, added: bool) -> Scene | None:
+    """The scene a row button was clicked on: same number and same start, so a second click that arrives after the
+    list was renumbered (a double-click) can't hit a different scene. None if it no longer matches."""
     data = getattr(evt, "_data", None) or {}
     try:
-        return int(data.get("index"))
+        i = int(data.get("index"))
+        start = float(data["start"]) if data.get("start") is not None else None
     except (TypeError, ValueError):
-        raise gr.Error("Couldn't tell which scene that was. Try again.")
+        return None
+    return next((s for s in state["scenes"] if s.index == i and s.added == added
+                 and (start is None or abs(s.start - start) < 1e-3)), None)
+
+
+def _unchanged(state, picked):
+    return state, _scene_list(state, [int(p) for p in picked or []]), _files(state), ""
 
 
 def do_remove(state, picked, evt: gr.EventData):
     _need_scan(state)
-    i = _event_index(evt)
+    scene = _event_scene(state, evt, added=True)   # only your own scenes can be removed
+    if scene is None:
+        return _unchanged(state, picked)
     ticked, wrong = _ticked_ids(state, picked), _wrong_by_id(state)
-    state["scenes"] = [s for s in state["scenes"] if not (s.index == i and s.added)]   # only your own scenes
+    state["scenes"] = [s for s in state["scenes"] if s is not scene]
     return _changed(state, ticked, wrong)
 
 
 def do_wrong(state, picked, evt: gr.EventData):
     _need_scan(state)
-    i = _event_index(evt)
-    data = evt._data or {}
-    scene = next((s for s in state["scenes"] if s.index == i and not s.added), None)
+    scene = _event_scene(state, evt, added=False)
     if scene is None:
-        raise gr.Error("Couldn't tell which scene that was. Try again.")
+        return _unchanged(state, picked)
+    i, data = scene.index, evt._data or {}
     kind = data.get("kind") if data.get("kind") in feedback.WRONG else feedback.WRONG[0]
     detail = data.get("detail") if data.get("detail") in feedback.DETAILS else ""
     state["wrong"][i] = {"kind": kind, "detail": detail, "note": str(data.get("note") or "").strip()[:500]}
@@ -216,10 +230,11 @@ def do_wrong(state, picked, evt: gr.EventData):
 
 def do_unwrong(state, picked, evt: gr.EventData):
     _need_scan(state)
-    i = _event_index(evt)
-    state["wrong"].pop(i, None)
-    scene = next((s for s in state["scenes"] if s.index == i), None)
-    ticked = _ticked_ids(state, picked) | ({id(scene)} if scene else set())
+    scene = _event_scene(state, evt, added=False)
+    if scene is None:
+        return _unchanged(state, picked)
+    state["wrong"].pop(scene.index, None)
+    ticked = _ticked_ids(state, picked) | {id(scene)}
     return _changed(state, ticked, _wrong_by_id(state))
 
 
@@ -236,16 +251,20 @@ def do_export(state, picked, mode_label, mute, progress=gr.Progress()):
         files = core.export_lists(scenes, state["path"], state["run_dir"], tag="_ticked")
     except PermissionError as e:
         raise gr.Error(_locked(e))
-    if "notes" in state:
-        _write_feedback(state)
-        files["feedback"] = str(_feedback_path(state))
+    warning = ""
+    if "notes" in state and (state["notes"].added or state["notes"].wrong or state.get("wrong")
+                             or any(s.added for s in scenes)):
+        warning = _write_feedback(state)   # a feedback file open in Excel never blocks saving the movie
+        if _feedback_path(state).exists():
+            files["feedback"] = str(_feedback_path(state))
+    tail = f"\n\n{warning}" if warning else ""
     mode = MODE_LABELS[mode_label]
     chosen = [s for s in scenes if s.include]
     if mode == "none":
         return list(files.values()), (
             f"Saved the timestamp list for {len(chosen)} scene(s). No video was changed.\n\n"
             f"Files are in `{state['run_dir']}`. Tip: put the `.edl` file next to the movie with the "
-            "same name and Kodi will skip those scenes during playback.")
+            "same name and Kodi will skip those scenes during playback." + tail)
     if not chosen:
         raise gr.Error("No scenes are ticked, so there is nothing to filter.")
     dst = core.default_output_name(state["path"], mode, state["run_dir"])
@@ -261,7 +280,7 @@ def do_export(state, picked, mode_label, mute, progress=gr.Progress()):
         raise gr.Error(f"Couldn't save the filtered movie: {e}")
     # The movie itself isn't handed to the browser: copying a multi-GB file there is slow. It's on disk.
     return list(files.values()), (
-        f"Done. {len(chosen)} scene(s) filtered ({mode_label.lower()}).\n\nSaved to `{dst}`")
+        f"Done. {len(chosen)} scene(s) filtered ({mode_label.lower()}).\n\nSaved to `{dst}`" + tail)
 
 
 SCENES_LABEL = "Flagged scenes: ticked ones get filtered"

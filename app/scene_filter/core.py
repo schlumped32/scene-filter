@@ -680,7 +680,9 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
 
     # Kodi skip file: put it next to the movie with the same name and Kodi skips these ranges on playback.
     p = out_dir / f"{stem}.edl"
-    p.write_text("".join(f"{s.start:.3f}\t{s.end:.3f}\t0\n" for s in kept), encoding="utf-8")
+    # Joined: an added scene can overlap a flagged one, and Kodi doesn't accept overlapping skips.
+    p.write_text("".join(f"{a:.3f}\t{b:.3f}\t0\n" for a, b in merge_ranges([(s.start, s.end) for s in kept])),
+                 encoding="utf-8")
     files["edl"] = str(p)
 
     p = out_dir / f"{stem}_details.csv"

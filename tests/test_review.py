@@ -30,7 +30,7 @@ def test_apply_picks_only_current_scenes():
 def test_scene_rows_for_the_scene_list():
     rows = review.scene_rows([s(1, 3422.0, 3429.4, ["FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED"], 0.884)])
     assert rows == [{"index": 1, "time": "00:57:02 – 00:57:10", "tag": "Exposed breast, Exposed buttocks",
-                     "confidence": 88, "certainty": "sure", "added": False, "wrong": None, "thumb": None,
+                     "confidence": 88, "certainty": "sure", "added": False, "start": 3422.0, "wrong": None, "thumb": None,
                      "thumb_light": None}]
 
 

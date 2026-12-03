@@ -27,8 +27,8 @@ _TEMPLATE = """
         </label>
         ${r.confidence !== null && r.confidence !== undefined ? `<span class="sf-conf"><b>${r.confidence}%</b><span class="sf-meter"><i style="width:${r.confidence}%"></i></span></span>` : ''}
         ${r.thumb_light ? `<button type="button" class="sf-closer" data-closer="${r.index}">Look closer</button>` : ''}
-        ${r.added ? `<button type="button" class="sf-closer sf-remove" data-remove="${r.index}" aria-label="Remove this scene" title="Remove this scene">&#10005;</button>`
-          : r.wrong ? `<button type="button" class="sf-closer" data-unwrong="${r.index}">Undo</button>`
+        ${r.added ? `<button type="button" class="sf-closer sf-remove" data-remove="${r.index}" data-start="${r.start}" aria-label="Remove this scene" title="Remove this scene">&#10005;</button>`
+          : r.wrong ? `<button type="button" class="sf-closer" data-unwrong="${r.index}" data-start="${r.start}">Undo</button>`
           : `<button type="button" class="sf-closer" data-wrong="${r.index}">Wrong?</button>`}
       </div>
       ${!r.added && !r.wrong ? `
@@ -39,7 +39,7 @@ _TEMPLATE = """
             <select data-field="detail"><option value=""></option>${(detail_choices || []).map(c => `<option>${c}</option>`).join('')}</select></label>
           <label>Note (optional)<input type="text" data-field="note" maxlength="500"></label>
           <span class="sf-wrong-actions">
-            <button type="button" class="sf-closer" data-mark="${r.index}">Mark wrong</button>
+            <button type="button" class="sf-closer" data-mark="${r.index}" data-start="${r.start}">Mark wrong</button>
             <button type="button" class="sf-closer" data-cancel="${r.index}">Cancel</button>
           </span>
         </div>` : ''}
@@ -108,15 +108,15 @@ element.addEventListener('click', (e) => {
   const act = (name) => e.target.closest(`[data-${name}]`);
   const form = (id) => element.querySelector(`[data-wrong-form="${id}"]`);
   let b;
-  if ((b = act('remove'))) { e.preventDefault(); trigger('remove', { index: Number(b.dataset.remove) }); return; }
-  if ((b = act('unwrong'))) { e.preventDefault(); trigger('unwrong', { index: Number(b.dataset.unwrong) }); return; }
+  if ((b = act('remove'))) { e.preventDefault(); trigger('remove', { index: Number(b.dataset.remove), start: Number(b.dataset.start) }); return; }
+  if ((b = act('unwrong'))) { e.preventDefault(); trigger('unwrong', { index: Number(b.dataset.unwrong), start: Number(b.dataset.start) }); return; }
   if ((b = act('wrong'))) { e.preventDefault(); const f = form(b.dataset.wrong); if (f) f.hidden = !f.hidden; return; }
   if ((b = act('cancel'))) { e.preventDefault(); const f = form(b.dataset.cancel); if (f) f.hidden = true; return; }
   if ((b = act('mark'))) {
     e.preventDefault();
     const f = form(b.dataset.mark);
     const val = (k) => f.querySelector(`[data-field="${k}"]`).value;
-    trigger('wrong', { index: Number(b.dataset.mark), kind: val('kind'), detail: val('detail'), note: val('note') });
+    trigger('wrong', { index: Number(b.dataset.mark), start: Number(b.dataset.start), kind: val('kind'), detail: val('detail'), note: val('note') });
     return;
   }
   const closer = e.target.closest('[data-closer]');

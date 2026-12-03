@@ -34,3 +34,9 @@ def test_added_scene_label_and_lists(tmp_path):
     rows = list(csv.DictReader(open(files["csv"], encoding="utf-8")))
     assert [r["source"] for r in rows] == ["scan", "you"]
     assert open(files["txt"], encoding="utf-8").read().splitlines()[3].endswith("(added by you)")
+
+
+def test_kodi_file_has_no_overlaps(tmp_path):
+    mine = _scene(15, 30, 2, added=True, missed="FEMALE_BREAST_EXPOSED")
+    files = core.export_lists([_scene(10, 20), mine], "movie.mp4", tmp_path)
+    assert open(files["edl"], encoding="utf-8").read() == "10.000\t30.000\t0\n"

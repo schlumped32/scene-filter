@@ -78,3 +78,38 @@ def test_rescan_restores_notes(app, tmp_path, monkeypatch):
     st, _summary, picks, *_ = app.do_scan(None, str(movie), False, 5, core.DEFAULT_CLASSES, 2, 3, 3, 2, True)
     assert [s.added for s in st["scenes"]] == [False, True, False]
     assert _ticked(picks) == [1, 2] and 3 in st["wrong"]
+
+
+def _lock_feedback(monkeypatch):
+    import feedback
+
+    def locked(path, *a, **k):
+        raise PermissionError(13, "Permission denied", str(path))
+    monkeypatch.setattr(feedback, "write_feedback", locked)
+
+
+def test_locked_feedback_file_keeps_screen_and_state_together(app, tmp_path, monkeypatch):
+    _lock_feedback(monkeypatch)
+    st, picks, files, msg = app.do_add(_state(app, tmp_path), [2], "5:00", "5:10", "BUTTOCKS_EXPOSED", "", "")
+    assert "close it" in msg
+    by_start = {s.start: s.index for s in st["scenes"]}
+    assert len(picks.props["rows"]) == 3 and _ticked(picks) == sorted([by_start[100], by_start[300]])
+
+
+def test_save_works_while_feedback_file_is_open(app, tmp_path, monkeypatch):
+    _lock_feedback(monkeypatch)
+    monkeypatch.setattr(core, "render", lambda *a, **k: "out.mp4")
+    st = _state(app, tmp_path)
+    st["wrong"] = {1: {"kind": "A man", "detail": "", "note": ""}}
+    files, msg = app.do_export(st, [2], "Black screen", False)
+    assert msg.startswith("Done.") and "close it" in msg
+
+
+def test_double_click_remove_takes_only_one_scene(app, tmp_path):
+    st, picks, *_ = app.do_add(_state(app, tmp_path), [1, 2], "0:50", "0:52", "BUTTOCKS_EXPOSED", "", "")
+    st, picks, *_ = app.do_add(st, picks.value, "1:00", "1:02", "BUTTOCKS_EXPOSED", "", "")
+    first = next(s for s in st["scenes"] if s.added)
+    click = dict(index=first.index, start=first.start)
+    st, picks, *_ = app.do_remove(st, picks.value, _evt(**click))
+    st, picks, *_ = app.do_remove(st, picks.value, _evt(**click))   # second click of a double-click, list renumbered
+    assert [s.start for s in st["scenes"] if s.added] == [60]

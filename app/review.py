@@ -45,7 +45,7 @@ def scene_rows(scenes: list[Scene], wrong: dict[int, dict] | None = None) -> lis
     wrong = wrong or {}
     return [{"index": s.index, "time": f"{fmt_ts(s.start)} – {fmt_ts(s.end, round_up=True)}",
              "tag": s.label_text(), "confidence": None if s.added else round(s.peak_score * 100),
-             "certainty": s.certainty, "added": s.added,
+             "certainty": s.certainty, "added": s.added, "start": s.start,
              "wrong": wrong[s.index]["kind"] if s.index in wrong and not s.added else None,
              **(_previews(s) if not s.added else {"thumb": None, "thumb_light": None})} for s in scenes]
 
