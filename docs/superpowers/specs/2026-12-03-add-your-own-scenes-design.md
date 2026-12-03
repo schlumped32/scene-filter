@@ -12,9 +12,11 @@ themselves by typing its times, without leaving the app.
   Save like any other scene, with the same blur / black screen / cut choice as the rest (owner's choice).
 - Added scenes are remembered per movie: a rescan (say, at another sensitivity) keeps them.
 - They go into the saved lists and the Kodi `.edl`, marked as added by you.
-- **Say why (owner's request, so the notes can tune the app):** each added scene has a "What was missed?" choice
-  of five (Side view, Far away / small in the frame, Dark scene, Very brief, Partly covered) plus a more detailed
-  reason in the owner's words.
+- **Say why (owner's request, so the notes can tune the app):** each added scene has
+  - "What was missed?": the same categories as "Look for" (Exposed breast, Exposed genitals (F), Exposed genitals
+    (M), Exposed buttocks, plus the optional ones), so it lines up with what the detector reports;
+  - "More detail": Side view, Far away / small in the frame, Dark scene, Very brief, Partly covered;
+  - an optional note in the owner's words.
 - **"Wrong?" on flagged scenes (owner approved):** each flagged scene can be marked wrong: No nudity, A man,
   Artwork / statue, Other, plus the same detailed reason. Marking a scene wrong also unticks it. Replaces the
   "Correct?" column the owner has been adding in Excel.
@@ -41,6 +43,6 @@ themselves by typing its times, without leaving the app.
   saving, so nothing is filtered twice.
 - Remembered in a small file per movie in the output folder (keyed by the movie's full path), text only.
 - Added scenes have no preview picture and no confidence bar; the detail log is unchanged.
-- The detailed reason is optional, so a quick test isn't slowed down; the choice is required.
+- "What was missed?" is required; "More detail" and the note are optional, so a quick test isn't slowed down.
 - Wrong-marks and reasons are remembered per movie like added scenes, so a rescan keeps them (matched by times).
 - The feedback file is written whenever something is added or marked, not only on Save.
