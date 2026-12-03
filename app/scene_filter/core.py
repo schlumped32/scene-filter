@@ -181,12 +181,18 @@ class Scene:
     thumbnail_light: Optional[str] = None  # lightly blurred preview, for "Look closer"
     include: bool = True
     certainty: str = "sure"   # "sure" or "less sure" (still ticked: the owner's choice)
+    added: bool = False       # typed in by the owner, not found by the scan
+    missed: str = ""          # added scenes: what was missed (a class key), and why
+    detail: str = ""
+    note: str = ""
 
     @property
     def duration(self) -> float:
         return self.end - self.start
 
     def label_text(self) -> str:
+        if self.added:
+            return "Added by you · " + ALL_CLASSES.get(self.missed, self.missed)
         return ", ".join(ALL_CLASSES.get(l, l) for l in self.labels)
 
 
@@ -650,12 +656,12 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
     with open(p, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["scene", "start", "end", "duration_s", "first_detected", "last_detected",
-                    "start_seconds", "end_seconds", "detected", "peak_confidence", "certainty"])
+                    "start_seconds", "end_seconds", "detected", "peak_confidence", "certainty", "source"])
         for s in kept:
             w.writerow([s.index, fmt_ts(s.start, True), fmt_ts(s.end, True), round(s.duration, 1),
                         fmt_ts(s.first_seen, True), fmt_ts(s.last_seen, True),
                         round(s.start, 3), round(s.end, 3), s.label_text(), round(s.peak_score, 2),
-                        s.certainty])
+                        s.certainty, "you" if s.added else "scan"])
     files["csv"] = str(p)
 
     p = out_dir / f"{stem}{tag}_scenes.json"
@@ -667,6 +673,7 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
     p = out_dir / f"{stem}{tag}_scenes.txt"
     lines = [f"Flagged scenes in {Path(movie_path).name}", ""]
     lines += [f"Scene {s.index}: {fmt_ts(s.start)} to {fmt_ts(s.end, round_up=True)} ({s.duration:.1f}s) - {s.label_text()}"
+              + (" (added by you)" if s.added else "")
               for s in kept] or ["No scenes flagged."]
     p.write_text("\n".join(lines) + "\n", encoding="utf-8")
     files["txt"] = str(p)
@@ -685,6 +692,17 @@ def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,
 
 
 # ---------------------------------------------------------------- rendering
+
+def merge_ranges(ranges: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Sorted, with overlapping or touching ranges joined, so nothing is filtered twice."""
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(ranges):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
 
 def _expr(ranges: list[tuple[float, float]]) -> str:
     return "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in ranges)
@@ -774,7 +792,8 @@ def render(src: str, dst: str, scenes: list[Scene], mode: str = "cut", mute: boo
            progress: Optional[ProgressFn] = None, encoders: Optional[list[str]] = None) -> str:
     """Write a filtered copy. mode: cut | blur | black. Returns dst.
     Tries the fastest encoder first and falls back to the next one if it fails."""
-    ranges = [(s.start, s.end) for s in scenes if s.include]
+    # Joined first: an added scene can overlap a flagged one, and "cut" would shift the picture twice for it.
+    ranges = merge_ranges([(s.start, s.end) for s in scenes if s.include])
     info = probe(src)
     if not ranges:
         raise ValueError("No scenes are selected, so there is nothing to filter.")

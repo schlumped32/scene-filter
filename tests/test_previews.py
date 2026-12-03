@@ -108,4 +108,4 @@ def test_scenes_csv_columns_line_up(tmp_path):
 
     scenes, _ = _scene_and_hits()
     rows = list(csv.reader(open(core.export_lists(scenes, "movie.mp4", tmp_path)["csv"], encoding="utf-8")))
-    assert rows[0][-1] == "certainty" and len(rows[0]) == len(rows[1]) and rows[1][-1] == "sure"
+    assert rows[0][-2:] == ["certainty", "source"] and len(rows[0]) == len(rows[1]) and rows[1][-2:] == ["sure", "scan"]
