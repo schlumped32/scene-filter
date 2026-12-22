@@ -211,24 +211,24 @@ DARK_MIN = 20
 DARK_MAX = 70
 
 
-def _picture(frame: np.ndarray):
-    """The picture inside the black letterbox bars the app adds, as (top, bottom, left, right); None if all black."""
-    lit = frame.max(axis=2) > 2
+def _measure(frame: np.ndarray):
+    """The picture inside the black letterbox bars the app adds, as (top, bottom, left, right), and its median
+    brightness (0-255). (None, 0.0) for an all-black frame. One grey copy and a histogram: this runs on every frame."""
+    import cv2
+
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    lit = gray > 2
     rows, cols = np.flatnonzero(lit.any(axis=1)), np.flatnonzero(lit.any(axis=0))
     if not len(rows) or not len(cols):
-        return None
-    return rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+        return None, 0.0
+    y0, y1, x0, x1 = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+    counts = np.bincount(gray[y0:y1, x0:x1].ravel(), minlength=256).cumsum()
+    return (y0, y1, x0, x1), float(np.searchsorted(counts, (counts[-1] - 1) / 2, side="right"))
 
 
 def picture_brightness(frame: np.ndarray) -> float:
     """Median brightness (0-255) of the picture, bars ignored. The median isn't fooled by one bright lamp."""
-    box = _picture(frame)
-    if box is None:
-        return 0.0
-    import cv2
-
-    y0, y1, x0, x1 = box
-    return float(np.median(cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)))
+    return _measure(frame)[1]
 
 
 def is_dark(frame: np.ndarray) -> bool:
@@ -238,13 +238,13 @@ def is_dark(frame: np.ndarray) -> bool:
 _GAMMA = (np.linspace(0, 1, 256) ** 0.5 * 255).astype(np.uint8)
 
 
-def brighten(frame: np.ndarray) -> np.ndarray:
+def brighten(frame: np.ndarray, box=None) -> np.ndarray:
     """A brighter copy for the detector: shadows lifted a lot, bright parts barely (gamma), then local contrast
     (CLAHE on lightness) so a dark room with one lamp gets its corners lifted. Bars stay black."""
     import cv2
 
     out = frame.copy()
-    box = _picture(frame)
+    box = box or _measure(frame)[0]
     if box is None:
         return out
     y0, y1, x0, x1 = box
@@ -257,8 +257,10 @@ def brighten(frame: np.ndarray) -> np.ndarray:
 
 def for_detector(frame: np.ndarray, brighten_dark: bool) -> tuple[np.ndarray, bool]:
     """The frame the detector should see, and whether it was brightened."""
-    if brighten_dark and is_dark(frame):
-        return brighten(frame), True
+    if brighten_dark:
+        box, level = _measure(frame)
+        if box is not None and DARK_MIN <= level <= DARK_MAX:
+            return brighten(frame, box), True
     return frame, False
 
 
