@@ -405,7 +405,7 @@ ACCURATE_MODEL = MODELS_DIR / "640m.onnx"
 ACCURATE_URL = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
 ACCURATE_RESOLUTION = 640
 REFINE_FPS = 6.0        # frames per second checked around each suspicious moment
-REFINE_MARGIN = 5.0     # seconds checked before and after it (1 s missed the ends of scenes in Beau Is Afraid)
+REFINE_MARGIN = 1.0     # seconds checked before and after it
 STAGE1_SLACK = 0.15     # the quick pass flags anything within this much of the threshold, so little slips past
 
 

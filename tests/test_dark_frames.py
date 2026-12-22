@@ -79,9 +79,10 @@ def test_close_look_marks_brightened_frames(monkeypatch):
     assert [f.brightened for f in frames] == [True, False]
 
 
-def test_wider_close_look():
-    assert core.REFINE_MARGIN == 5.0
-    assert core.suspicious_windows([core.Hit(100.0, 0.9, ["FEMALE_BREAST_EXPOSED"])], 9000) == [(95.0, 105.0)]
+def test_close_look_margin_unchanged():
+    # A 5 s margin was tried and dropped: ~3x the close-look work, and Beau Is Afraid's missed end of scene had
+    # already been looked at closely (it scored too low).
+    assert core.REFINE_MARGIN == 1.0
 
 
 def test_detail_log_marks_brightened(tmp_path):
