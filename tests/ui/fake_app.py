@@ -56,14 +56,15 @@ def _frames():
     return sure + chest
 
 
-def fake_detect(path, fps, threshold, classes, progress=None, keep=None, workers=None, class_slack=0.0):
+def fake_detect(path, fps, threshold, classes, progress=None, keep=None, workers=None, class_slack=0.0,
+                brighten_dark=False):
     if progress:
         progress(1.0, "Quick pass finished")
     return [core.Hit(f.t, 0.9, ["FEMALE_BREAST_EXPOSED"]) for f in _frames()]
 
 
 def fake_refine(path, windows, threshold, classes=None, model_path=None, refine_fps=6.0, progress=None,
-                keep_frames_for=None):
+                keep_frames_for=None, brighten_dark=False):
     frames = _frames()
     if keep_frames_for is not None:
         for f in frames:

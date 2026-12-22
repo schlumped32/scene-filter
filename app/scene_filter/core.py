@@ -201,6 +201,65 @@ class FrameInfo:
     """One closely-looked-at frame and every NudeNet label it got (faces included)."""
     t: float
     detections: list[dict]
+    brightened: bool = False   # the detector saw a brightened copy (a dark frame)
+
+
+# Dark frames: the detector finds nothing in a very dark picture (Beau Is Afraid, 2:19). A frame is dark when the
+# median brightness of the picture (0-255, black bars ignored) is in this range (owner's choice). Under 20 is a fade
+# or a black frame, where brightening only turns film grain into noise.
+DARK_MIN = 20
+DARK_MAX = 70
+
+
+def _picture(frame: np.ndarray):
+    """The picture inside the black letterbox bars the app adds, as (top, bottom, left, right); None if all black."""
+    lit = frame.max(axis=2) > 2
+    rows, cols = np.flatnonzero(lit.any(axis=1)), np.flatnonzero(lit.any(axis=0))
+    if not len(rows) or not len(cols):
+        return None
+    return rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+
+
+def picture_brightness(frame: np.ndarray) -> float:
+    """Median brightness (0-255) of the picture, bars ignored. The median isn't fooled by one bright lamp."""
+    box = _picture(frame)
+    if box is None:
+        return 0.0
+    import cv2
+
+    y0, y1, x0, x1 = box
+    return float(np.median(cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)))
+
+
+def is_dark(frame: np.ndarray) -> bool:
+    return DARK_MIN <= picture_brightness(frame) <= DARK_MAX
+
+
+_GAMMA = (np.linspace(0, 1, 256) ** 0.5 * 255).astype(np.uint8)
+
+
+def brighten(frame: np.ndarray) -> np.ndarray:
+    """A brighter copy for the detector: shadows lifted a lot, bright parts barely (gamma), then local contrast
+    (CLAHE on lightness) so a dark room with one lamp gets its corners lifted. Bars stay black."""
+    import cv2
+
+    out = frame.copy()
+    box = _picture(frame)
+    if box is None:
+        return out
+    y0, y1, x0, x1 = box
+    pic = cv2.LUT(frame[y0:y1, x0:x1], _GAMMA)
+    lab = cv2.cvtColor(pic, cv2.COLOR_BGR2LAB)
+    lab[..., 0] = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(lab[..., 0])
+    out[y0:y1, x0:x1] = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+    return out
+
+
+def for_detector(frame: np.ndarray, brighten_dark: bool) -> tuple[np.ndarray, bool]:
+    """The frame the detector should see, and whether it was brightened."""
+    if brighten_dark and is_dark(frame):
+        return brighten(frame), True
+    return frame, False
 
 
 def min_score(cls: str, threshold: float, slack: float = 0.0) -> float:
@@ -280,6 +339,7 @@ def detect_hits(
     keep_frames_for: Optional[dict] = None,
     workers: Optional[int] = None,
     class_slack: float = 0.0,
+    brighten_dark: bool = False,
 ) -> list[Hit]:
     """Run the detector over sampled frames and return the frames that matched.
     The movie is split into equal parts that are decoded and checked side by side. class_slack loosens the
@@ -308,7 +368,8 @@ def detect_hits(
             for t, frame in iter_frames(path, sample_fps, start, length):
                 if errors:
                     return
-                found = {d["class"]: d["score"] for d in det.detect(frame)
+                seen, _ = for_detector(frame, brighten_dark)   # previews below still use the original
+                found = {d["class"]: d["score"] for d in det.detect(seen)
                          if d["class"] in classes and d["score"] >= min_score(d["class"], threshold, class_slack)}
                 with lock:
                     done[0] += 1
@@ -342,7 +403,7 @@ ACCURATE_MODEL = MODELS_DIR / "640m.onnx"
 ACCURATE_URL = "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx"
 ACCURATE_RESOLUTION = 640
 REFINE_FPS = 6.0        # frames per second checked around each suspicious moment
-REFINE_MARGIN = 1.0     # seconds checked before and after it
+REFINE_MARGIN = 5.0     # seconds checked before and after it (1 s missed the ends of scenes in Beau Is Afraid)
 STAGE1_SLACK = 0.15     # the quick pass flags anything within this much of the threshold, so little slips past
 
 
@@ -384,6 +445,7 @@ def refine_frames(
     refine_fps: float = REFINE_FPS,
     progress: Optional[ProgressFn] = None,
     keep_frames_for: Optional[dict] = None,
+    brighten_dark: bool = False,
 ) -> list[FrameInfo]:
     """Stage 2: look at each window closely (refine_fps frames a second) with the accurate model if we have it,
     otherwise the quick one. Returns every frame looked at, with all NudeNet labels from 0.2 up (faces included);
@@ -408,7 +470,8 @@ def refine_frames(
                         return
                     a, b = todo.pop(0)
                 for t, frame in iter_frames(path, refine_fps, a, b - a, box=box):
-                    info = FrameInfo(t, [d for d in det.detect(frame) if d["score"] >= 0.2])
+                    seen, lifted = for_detector(frame, brighten_dark)
+                    info = FrameInfo(t, [d for d in det.detect(seen) if d["score"] >= 0.2], lifted)
                     with lock:
                         done[0] += 1
                         frames.append(info)
@@ -592,6 +655,7 @@ def scan(
     thumbnails: bool = True,
     progress: Optional[ProgressFn] = None,
     double_check: bool = True,
+    brighten_dark: bool = True,
 ) -> ScanReport:
     """Full scan. With double_check (the default) it runs in two stages:
       1. a quick pass over the whole movie, loose enough that little slips past;
@@ -605,15 +669,16 @@ def scan(
         return (lambda f, m: progress(lo + (hi - lo) * f, m)) if progress else None
 
     if not double_check:
-        hits = detect_hits(path, sample_fps, threshold, classes, progress, frames)
+        hits = detect_hits(path, sample_fps, threshold, classes, progress, frames, brighten_dark=brighten_dark)
         scenes = merge_hits(hits, duration, padding, merge_gap, min_hits, strong_single)
         report = ScanReport(scenes, duration)
     else:
         model = ensure_accurate_model(part(0.0, 0.05))
         quick = detect_hits(path, sample_fps, max(0.25, threshold - STAGE1_SLACK), classes, part(0.05, 0.75),
-                            class_slack=STAGE1_SLACK)
+                            class_slack=STAGE1_SLACK, brighten_dark=brighten_dark)
         windows = suspicious_windows(quick, duration)
-        looked = refine_frames(path, windows, threshold, classes, model, REFINE_FPS, part(0.75, 1.0), frames)
+        looked = refine_frames(path, windows, threshold, classes, model, REFINE_FPS, part(0.75, 1.0), frames,
+                               brighten_dark=brighten_dark)
         # min_hits counts frames at the normal sampling rate; scale it to the closer look's rate,
         # so "2 frames" still means "about a second of footage".
         needed = max(1, round(min_hits * REFINE_FPS / sample_fps))
@@ -631,13 +696,13 @@ def export_details(scenes: list[Scene], frames: list[FrameInfo], path: Path) -> 
     flagged scene it falls in (empty if none). Text only; this is what tuning works from."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["time", "seconds", "scene", "nudenet", "faces", "certainty"])
+        w.writerow(["time", "seconds", "scene", "nudenet", "faces", "certainty", "brightened"])
         for fr in frames:
             scene = next((s for s in scenes if s.start <= fr.t <= s.end), None)
             body = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if not d["class"].startswith("FACE_"))
             faces = ";".join(f"{d['class']}:{d['score']:.2f}" for d in fr.detections if d["class"].startswith("FACE_"))
             w.writerow([fmt_ts(fr.t, True), round(fr.t, 3), scene.index if scene else "", body, faces,
-                        scene.certainty if scene else ""])
+                        scene.certainty if scene else "", "yes" if fr.brightened else ""])
 
 
 def export_lists(scenes: list[Scene], movie_path: str, out_dir: str | Path,

@@ -87,7 +87,7 @@ def _movie_path(upload, typed: str) -> str:
 
 
 def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, merge_gap, min_hits,
-            double_check, progress=gr.Progress()):
+            double_check, brighten_dark=True, progress=gr.Progress()):
     path = _movie_path(upload, typed)
     if not classes:
         raise gr.Error("Tick at least one thing to look for.")
@@ -100,7 +100,7 @@ def do_scan(upload, typed, animated, sensitivity, classes, sample_fps, padding, 
         path, run_dir, double_check=double_check, sample_fps=sample_fps, threshold=threshold, classes=classes, padding=padding,
         merge_gap=merge_gap, min_hits=int(min_hits),
         strong_single=core.ANIMATED_STRONG_SINGLE if animated else core.STRONG_SINGLE,
-        progress=lambda f, msg: progress(f, desc=msg),
+        progress=lambda f, msg: progress(f, desc=msg), brighten_dark=bool(brighten_dark),
     )
     found, duration = report.scenes, report.duration
     files = core.export_lists(found, path, run_dir, frames=report.frames)
@@ -335,6 +335,9 @@ def build_ui() -> gr.Blocks:
                     min_hits = gr.Slider(1, 5, value=2, step=1, label="Frames a scene needs to count")
                 double_check = gr.Checkbox(True, label="Double-check suspicious moments with the accurate detector",
                                            info="Recommended. A little slower.")
+                brighten = gr.Checkbox(True, label="Brighten dark scenes",
+                                       info="Dark frames are brightened before they're checked, so nudity in dim "
+                                            "rooms isn't missed. Your movie and the previews aren't changed.")
             warning = gr.HTML(review.category_warning(core.DEFAULT_CLASSES), padding=False)
             scan_btn = gr.Button("Scan movie", variant="primary", size="lg")
 
@@ -369,7 +372,7 @@ def build_ui() -> gr.Blocks:
                             elem_classes="sf-boxed")
 
         scan_btn.click(do_scan, [upload, typed, animated, sensitivity, classes, sample_fps, padding, merge_gap, min_hits,
-                                 double_check], [state, summary, picks, files, result, add_box])
+                                 double_check, brighten], [state, summary, picks, files, result, add_box])
         add_btn.click(do_add, [state, picks, add_start, add_end, add_missed, add_detail, add_note],
                       [state, picks, files, result]).success(
             lambda: ("", "", None, ""), None, [add_start, add_end, add_detail, add_note])

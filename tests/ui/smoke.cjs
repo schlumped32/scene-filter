@@ -38,6 +38,7 @@ async function run(browser, url, video, scheme, width) {
   await page.locator('.sf-count').filter({ hasText: '2' }).waitFor({ timeout: 60000 });
   if (!(await page.getByText('Double-checked with the accurate detector').isVisible())) throw new Error('badge missing');
   if (await page.getByText(/two AIs|Second opinion/).count()) throw new Error('second-opinion badge still shown');
+  if (!(await page.getByText('Brighten dark scenes').count())) throw new Error('brighten setting missing');
   if ((await page.locator('.sf-list .sf-unsure').count()) !== 1) throw new Error('expected exactly one Less sure scene');
   const ticked = await page.locator('.sf-list input[type="checkbox"]').evaluateAll(els => els.map(e => e.checked));
   if (ticked.join() !== 'true,true') throw new Error(`less-sure scene should start ticked, got ${ticked}`);

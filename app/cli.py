@@ -28,6 +28,7 @@ def main(argv=None) -> int:
     ap.add_argument("--padding", type=float, default=core.DEFAULT_PADDING)
     ap.add_argument("--merge-gap", type=float, default=core.DEFAULT_MERGE_GAP)
     ap.add_argument("--min-hits", type=int, default=2)
+    ap.add_argument("--no-brighten", action="store_true", help="don't brighten dark frames before checking them")
     ap.add_argument("--include", nargs="*", default=core.DEFAULT_CLASSES, choices=list(core.ALL_CLASSES))
     ap.add_argument("--out", default=None, help="output folder (default: output/ next to this script)")
     a = ap.parse_args(argv)
@@ -45,7 +46,7 @@ def main(argv=None) -> int:
                                  classes=a.include, padding=a.padding, merge_gap=a.merge_gap,
                                  min_hits=max(a.min_hits, core.ANIMATED_MIN_HITS) if a.animated else a.min_hits,
                                  strong_single=core.ANIMATED_STRONG_SINGLE if a.animated else core.STRONG_SINGLE,
-                                 progress=progress)
+                                 progress=progress, brighten_dark=not a.no_brighten)
     scenes, duration = report.scenes, report.duration
     print()
     files = core.export_lists(scenes, a.movie, out, frames=report.frames)
